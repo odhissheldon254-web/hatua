@@ -151,13 +151,7 @@ const at = (day, hhmm) => new Date(`${day}T${hhmm}:00+03:00`);
   await setTime(at('2026-12-13', '11:00')); await go('#/plan');
   assert((await page.textContent('.today')).includes('rest day'), 'Sunday is a rest day');
 
-  console.log('Guest learner: plan is optional, kept on the phone');
-  await go('#/learners');
-  await page.fill('#newp [name=name]', 'Guest Learner'); await page.fill('#newp [name=school]', 'Test Junior School'); await page.click('#newp button[type=submit]');
-  await page.waitForSelector('.hero h1');
-  assert((await page.textContent('main')).includes('Make a study plan'), 'guest is offered a plan, not forced');
-  await go('#/plan/edit'); await page.click('#pf button[type=submit]'); await page.waitForSelector('.ttcard');
-  assert((await page.textContent('.today')).includes('rest day'), 'guest plan works (Sunday, Mon–Fri default)');
+  await go('#/plan'); await page.waitForSelector('.ttcard');
 
   console.log('Print view of the timetable hides everything else');
   await page.evaluate(() => document.body.classList.add('printtt'));

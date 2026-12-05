@@ -55,7 +55,8 @@
     catch (e) { toast('This device is out of storage space. Download your report, then delete old attempts in “My work”.', true); return false; }
   }
   load();
-  const me = () => DB.profiles.find((p) => p.id === DB.current) || null;
+  // since v5 only account learners use Hatua; device-only profiles from before are kept on the phone but not opened
+  const me = () => DB.profiles.find((p) => p.id === DB.current && p.acct) || null;
 
   /* ---------------- learner accounts ---------------- */
   const C = H.cloud;
@@ -288,6 +289,7 @@
   const routes = [
     [/^#?\/?$/, home],
     [/^#\/learners$/, learners],
+    [/^#\/try$/, taste],
     [/^#\/t\/([\w-]+)(?:\/(learn|practice|challenge|assess))?$/, topic],
     [/^#\/test\/(7|8)(?:\/([a-z]+))?$/, termTest],
     [/^#\/r\/([\w-]+)$/, result],
@@ -310,8 +312,8 @@
     for (const [re, fn] of routes) {
       const m = re.exec(h);
       if (m) {
-        const open = [learners, teacher, teacherClass, teacherAttempt, teacherFiles, teacherLearner, help, about];
-        if (!me() && open.indexOf(fn) < 0) { learners(); updateWho(); return; }
+        const open = [learners, taste, teacher, teacherClass, teacherAttempt, teacherFiles, teacherLearner, help, about];
+        if (!(me() && me().acct) && open.indexOf(fn) < 0) { learners(); updateWho(); return; }
         let f = fn, args = m.slice(1);
         if (open.indexOf(fn) < 0 && fn !== planEdit && needsPlan(me())) { history.replaceState(null, '', '#/plan/edit'); f = planEdit; args = []; }
         leaveGuard = null;
@@ -330,11 +332,10 @@
   /* ---------------- learners ---------------- */
   function learners() {
     setNav('');
-    const list = DB.profiles.filter((p) => !p.acct);
     const cur = me();
     const n = LS ? unsent(acctId(LS.learner.id)) : 0;
     app.innerHTML = `
-      <section class="hero small"><h1>Who is learning?</h1><p>Sign in with the class code from your teacher, or practise without an account.</p></section>
+      <section class="hero small"><h1>Who is learning?</h1><p>Sign in with the class code, username and PIN from your teacher or supervisor.</p></section>
       ${C.live ? '' : `<p class="note warn small">Test mode: Hatua is not connected to its server yet, so accounts are kept on this device only.</p>`}
       ${LS ? `<div class="card"><h2>Signed in</h2><p><b>${esc(LS.learner.name)}</b> · ${esc(LS.class.name)} (Grade ${LS.class.grade}) · username <code>${esc(LS.learner.username)}</code></p>
         ${n ? `<p class="note warn small">${n} finished assessment${n > 1 ? 's have' : ' has'} not reached your teacher yet. Connect to the internet and open Hatua again.</p>` : ''}
@@ -347,20 +348,13 @@
         <button class="btn primary" type="submit">Sign in</button>
         <p class="muted small">Your teacher gives you the class code, your username and your PIN. Forgot your PIN? Ask your teacher for a new one.</p>
       </form>`}
-      <h2 class="sect">Practise without an account</h2>
-      <p class="muted small">Work is kept only on this device. Your teacher sees it only if you download a report and send it.</p>
-      ${list.length ? `<div class="grid people">${list.map((p) => `<button class="card person ${p.id === DB.current ? 'cur' : ''}" data-id="${p.id}"><b>${esc(p.name)}</b><span>Grade ${p.grade}${p.cls ? ' · ' + esc(p.cls) : ''}</span></button>`).join('')}</div>` : ''}
-      <form class="card form" id="newp">
-        <h2>${list.length ? 'Add a learner' : 'Start here'}</h2>
-        <label>Full name<input name="name" required maxlength="60" autocomplete="name" placeholder="e.g. Achieng Wanjiru"></label>
-        <fieldset class="seg"><legend>Grade</legend><label><input type="radio" name="grade" value="7" checked> Grade 7</label><label><input type="radio" name="grade" value="8"> Grade 8</label></fieldset>
-        <label>Class / stream <small>(optional)</small><input name="cls" maxlength="30" placeholder="e.g. 7 Blue"></label>
-        <label>School<input name="school" required minlength="2" maxlength="80" placeholder="e.g. Kilimani Junior School"></label>
-        <button class="btn primary" type="submit">Continue</button>
-        <p class="muted small">Your name is stored only on this device and in reports you choose to download.</p>
-      </form>`;
+      ${LS ? '' : `<div class="card taste">
+        <h2>No class code yet?</h2>
+        <p>Try Hatua free: <b>two maths questions</b> with your working checked line by line. You get <b>three chances</b> to answer them.</p>
+        <div class="row"><a class="btn primary" href="#/try">Try two questions</a></div>
+        <p class="muted small">To learn every topic, take assessments and get a study timetable, you need an account. Learners get one from their teacher or supervisor. <a href="#/teacher">Teacher or supervisor? Create an account.</a></p>
+      </div>`}`;
     const go = () => { sessionStorage.removeItem('hatua.grade'); if (location.hash === '#/' || location.hash === '') route(); else location.hash = '#/'; };
-    $$('.person').forEach((b) => b.addEventListener('click', () => { DB.current = b.dataset.id; save(); go(); }));
     const ua = $('#useacct'); if (ua) ua.addEventListener('click', () => { DB.current = ensureAcctProfile().id; save(); go(); });
     const lo = $('#lout'); if (lo) lo.addEventListener('click', async () => {
       const pid = acctId(LS.learner.id);
@@ -394,16 +388,68 @@
       await sync();
       go();
     });
-    $('#newp').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      const name = String(fd.get('name')).trim().replace(/\s+/g, ' ');
-      if (!name) return;
-      const school = String(fd.get('school') || '').trim().replace(/\s+/g, ' ');
-      if (school.length < 2) { toast('Type the name of your school.', true); return; }
-      const p = { id: uid(), name, grade: Number(fd.get('grade')), cls: String(fd.get('cls') || '').trim(), school, created: Date.now() };
-      DB.profiles.push(p); DB.current = p.id; save();
-      go();
+  }
+
+  /* ---------------- free taste: two questions, three checks, no account ---------------- */
+  const TASTE_KEY = 'hatua.taste';
+  const TASTE = [['g7-fractions', 'addSub'], ['g7-lineq', 'axb']];
+  const TASTE_CHANCES = 3;
+  function tasteState() {
+    let st = null;
+    try { st = JSON.parse(localStorage.getItem(TASTE_KEY)); } catch (e) { st = null; }
+    if (!st || !Array.isArray(st.qs) || st.qs.length !== TASTE.length) {
+      st = { qs: TASTE.map(([tid, g]) => ({ t: tid, g: topicById(tid).gens.findIndex((x) => x.name === g), s: seed32() })), left: TASTE_CHANCES, ok: TASTE.map(() => false), over: false };
+    }
+    st.left = Math.max(0, Math.min(TASTE_CHANCES, Number(st.left) || 0));
+    return st;
+  }
+  const tasteSave = (st) => { try { localStorage.setItem(TASTE_KEY, JSON.stringify(st)); } catch (e) { /* full */ } };
+  const leftText = (st) => (st.over ? 'No chances left' : st.left + ' chance' + (st.left === 1 ? '' : 's') + ' left');
+  function taste() {
+    setNav('');
+    if (me() && me().acct) { location.hash = '#/'; return; }
+    const st = tasteState(); tasteSave(st);
+    const qs = st.qs.map((x) => makeQ(x.t, x.g, x.s));
+    const endCard = () => `<div class="card tasteend" id="tend">
+        <h2>Your free taste is over</h2>
+        <p>${st.ok.every(Boolean) ? 'Well done — you got both questions right!' : st.ok.some(Boolean) ? 'You got one of the two questions right.' : 'Keep going — every learner gets better with practice.'} With an account you can learn every topic in Maths and Science, practise without limits, take assessments with retries, and follow a daily study timetable.</p>
+        <ul class="ticks"><li><b>Learners:</b> ask your teacher or supervisor for a class code, username and PIN, then <a href="#/learners">sign in</a>.</li><li><b>Teachers and supervisors:</b> <a href="#/teacher">create a free account</a>, make a class and add your learners.</li></ul>
+      </div>`;
+    app.innerHTML = `
+      <section class="hero small"><h1>Try Hatua</h1><p>Two maths questions. Show your working, then check. <b id="tleft">${leftText(st)}</b> for both questions together.</p></section>
+      ${st.over ? endCard() : ''}
+      ${qs.map((q, i) => `<div class="card qcard" data-i="${i}">
+          <div class="qtop"><span class="pill">Question ${i + 1} of ${qs.length}</span>${st.ok[i] ? '<span class="pill">✓ Correct</span>' : ''}</div>
+          <div class="qtext">${pretty(q.q)}</div>
+          ${st.over || st.ok[i] ? modelWorking(q) : `${workBox(q)}${answerField(q, 'p' + i)}
+          <div class="row"><button class="btn primary chk" type="button">Check</button></div>`}
+          <div class="fb" aria-live="polite"></div>
+        </div>`).join('')}`;
+    $$('.qcard', app).forEach((card) => {
+      const i = Number(card.dataset.i), q = qs[i];
+      const sk = mountSketch(card, q);
+      const btn = $('.chk', card); if (!btn) return;
+      btn.addEventListener('click', () => {
+        const fb = $('.fb', card), cur = tasteState();
+        if (cur.over || cur.left <= 0) { taste(); return; }
+        const work = $('textarea.work', card).value;
+        if (!H.workingIsEnough(work, q.ans) && !(sk && !sk.isEmpty())) { fb.innerHTML = `<p class="note warn">Show your working first — write at least one step in the working box.</p>`; return; }
+        const r = H.checkAnswer(q.ans, readAnswer(card, q));
+        if (r.ok === false && r.msg === 'No answer given.') { fb.innerHTML = `<p class="note warn">Type your final answer in the answer box.</p>`; return; }
+        cur.left--; if (r.ok) cur.ok[i] = true;
+        if (cur.left <= 0 || cur.ok.every(Boolean)) cur.over = true;
+        tasteSave(cur); Object.assign(st, cur);
+        $('#tleft').textContent = leftText(cur);
+        fb.innerHTML = `<div class="note ${r.ok ? 'good' : 'bad'}"><b>${r.ok ? 'Correct!' : 'Not quite.'}</b> ${esc(r.msg)}</div>
+          <h4>Your working, checked</h4>${workingReport(work, q)}
+          ${r.ok || cur.over ? modelWorking(q) : '<p class="muted">Look at any ✗ lines above, fix your working and try again.</p>'}`;
+        if (r.ok || cur.over) btn.hidden = true;
+        if (cur.over) {
+          $$('.qcard', app).forEach((c) => { const b = $('.chk', c); if (b && !b.hidden) { b.hidden = true; $('.fb', c).innerHTML = modelWorking(qs[Number(c.dataset.i)]); } });
+          $('.hero', app).insertAdjacentHTML('afterend', endCard());
+          $('#tend').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
     });
   }
 
@@ -1127,7 +1173,7 @@
         <label class="check"><input type="checkbox" name="ok" required> <span id="okt">I am a teacher. I will only add learners whose school or parents have agreed to Hatua keeping their name, class and assessment work.</span></label>
         <button class="btn primary" type="submit">Create teacher account</button>
       </form>
-      <p class="muted small"><a href="#/teacher/files">Open report files</a> from learners who practise without an account (no teacher account needed).</p>`;
+      <p class="muted small"><a href="#/teacher/files">Open report files</a> saved by learners before accounts were required (no teacher account needed).</p>`;
     $$('[data-tab]').forEach((b) => b.addEventListener('click', () => {
       $$('[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
       const sup = b.dataset.tab === 'sup';
@@ -1467,7 +1513,7 @@
       <p>Maths questions and science calculations are generated by the computer, and their answers and model working are worked out by the computer too. Science fact questions come from question banks written to the curriculum design. Automated tests check tens of thousands of generated questions to make sure every model answer is correct and every model step passes the working checker.</p>
       ${QR ? `<h2>Open Hatua on a phone</h2><p>Scan this code with the phone camera:</p><img class="qr big" src="${QR}" alt="QR code that opens ${esc(SITE.replace(/^https?:\/\//, ''))}" width="180" height="180">` : ''}
       <h2>Privacy</h2>
-      <h3>Practising without an account</h3><ul><li>Names, answers and working are stored <b>only in this browser</b> on this device.</li><li>Nothing leaves the device unless you download a report and send it yourself.</li><li>Clearing the browser’s data deletes your saved work, so download reports you need to keep.</li></ul>
+      <h3>Trying Hatua without an account</h3><ul><li>Anyone can try two maths questions with three chances to answer. Nothing typed there leaves the device, and no name is asked for.</li><li>Everything else needs a learner account from a teacher or supervisor.</li></ul>
       <h3>Signing in with a class code</h3><ul><li>Your teacher creates your account. Hatua stores only your name, your username, your class and your assessment work (answers, working and sketches). There is no email address, phone number or photo.</li><li>Only <b>your teacher</b> can see your work. Your PIN is stored scrambled, so nobody can read it, not even the teacher.</li><li>When you sign out on a shared phone, your work is removed from that phone. It stays safe for your teacher.</li><li>Your teacher can delete your account and all your work at any time.</li></ul>
       <h3>Teachers and supervisors</h3><ul><li>Teacher and supervisor accounts store a name, an optional school or organisation, an email and a password (stored scrambled by the sign-in service). Both have the same powers, and each sees only their own classes.</li><li>Every class records the learners’ school.</li><li>Learners are children, so teachers and supervisors must only add learners whose school or parents have agreed.</li></ul>
       <h2>Limits</h2><ul><li>Constructions are done with real instruments on paper; Hatua checks your measurements (within a tolerance) and keeps your sketch for your teacher.</li><li>The mobile money and postal tables are samples for practice, not real tariffs.</li><li>Hatua is independent and is not an official KICD or KNEC product.</li></ul>

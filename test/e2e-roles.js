@@ -69,11 +69,7 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   await page.click('[data-tab=up]');
   assert((await page.textContent('#okt')).startsWith('I am a teacher') && (await page.textContent('#tup')).includes('School (optional)') && !(await page.isVisible('#suphelp')), 'teacher tab wording');
   await go('#/learners');
-  await page.fill('#newp [name=name]', 'Guest Learner'); await page.click('#newp button[type=submit]'); await page.waitForTimeout(300);
-  assert(await page.isVisible('#newp'), 'guest learner cannot continue without a school');
-  await page.fill('#newp [name=school]', 'Kilimani Junior School'); await page.click('#newp button[type=submit]');
-  await page.waitForSelector('.hero h1');
-  assert(!(await page.$('#newp')), 'guest learner continues once the school is typed');
+  assert(!(await page.$('#newp')), 'no way to practise without an account');
 
   assert(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close();

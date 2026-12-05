@@ -40,6 +40,7 @@ node test/plan-test.js         # study plan: timetable slots, weak-subject weigh
 node test/e2e-plan.js <playwright-core> <url> <shots>   # study plan in a browser (test mode), a faked school week
 node test/e2e-roles.js <playwright-core> <url> <shots>  # teacher and supervisor sign-up, class schools
 node test/e2e-challenge.js <playwright-core> <url> <shots>  # challenge questions and Grade 8 Science
+node test/e2e-taste.js <playwright-core> <url> <shots>  # free taste: 2 questions, 3 chances, everything else locked
 node test/e2e.js <playwright-core path> http://127.0.0.1:8765/ <screenshot dir>   # browser test of accounts, retries, clips
 ```
 The test generates 400 questions from every generator and checks the following:

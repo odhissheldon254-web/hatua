@@ -1,6 +1,7 @@
 /* Challenge questions (test mode).
    usage: node test/e2e-challenge.js <path to playwright-core> <base url> <screenshot dir> */
 const { chromium } = require(process.argv[2]);
+const signInLearner = require('./learner.js');
 const BASE = process.argv[3], SHOTS = process.argv[4];
 const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log('  ✓ ' + m); };
 (async () => {
@@ -12,11 +13,7 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   const go = async (h) => { await page.goto('about:blank'); await page.goto(BASE + h); await page.waitForTimeout(350); };
 
-  await go('#/learners');
-  await page.fill('#newp [name=name]', 'Challenge Tester'); await page.fill('#newp [name=school]', 'Test Junior School');
-  await page.click('#newp button[type=submit]'); await page.waitForTimeout(400);
-  // skip the study plan by saving the default one if asked
-  if (await page.$('#pf')) { await page.click('#pf button[type=submit]'); await page.waitForTimeout(400); }
+  await signInLearner(page, BASE, { name: 'Challenge Tester' });
 
   console.log('Every maths topic has a Challenge tab; a science fact topic without one does not');
   const ids = await page.evaluate(() => H.TOPICS.filter((t) => H.hardIndexes(t).length).map((t) => t.id));

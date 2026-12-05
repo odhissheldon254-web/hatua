@@ -1,6 +1,7 @@
 /* Browser test of the Integrated Science subject (guest learner, no server needed).
    usage: node test/e2e-sci.js <path to playwright-core> <base url> <screenshot dir> */
 const { chromium } = require(process.argv[2]);
+const signInLearner = require('./learner.js');
 const BASE = process.argv[3], SHOTS = process.argv[4];
 const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log('  ✓ ' + m); };
 (async () => {
@@ -12,9 +13,8 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   const go = async (h) => { await page.goto(BASE + h); await page.waitForTimeout(300); };
   const shot = (n) => page.screenshot({ path: `${SHOTS}/${n}.png` });
 
-  await go('#/learners');
-  await page.fill('#newp [name=name]', 'Science Tester'); await page.fill('#newp [name=school]', 'Test Junior School'); await page.click('#newp button[type=submit]');
-  await page.waitForSelector('.hero h1');
+  await signInLearner(page, BASE, { name: 'Science Tester' });
+  await go('#/'); await page.waitForSelector('.hero h1');
   assert((await page.textContent('.hero h1')).includes('Grade 7 Mathematics'), 'home still opens on Maths');
   await page.click('[data-sj=sci]'); await page.waitForTimeout(200);
   assert((await page.textContent('.hero h1')).includes('Grade 7 Integrated Science'), 'Science tab switches the subject');

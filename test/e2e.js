@@ -1,6 +1,7 @@
 /* End-to-end test of accounts, retries, clips and the teacher dashboard (test mode).
    usage: node test/e2e.js <path to playwright-core> <base url> <screenshot dir> */
 const { chromium } = require(process.argv[2]);
+const signInLearner = require('./learner.js');
 const BASE = process.argv[3], SHOTS = process.argv[4];
 const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log('  ✓ ' + m); };
 (async () => {
@@ -125,10 +126,8 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   const locked = await page.evaluate(async (c) => H.cloud.rpc('hatua_learner_login', { p_code: c, p_username: 'brian', p_pin: '0000' }), code);
   assert(locked.error === 'locked' || locked.error === 'wrong', 'after 5 wrong PINs: ' + locked.error);
 
-  console.log('Guest practice still works, with Play the steps');
-  await go('#/learners');
-  await page.fill('#newp [name=name]', 'Guest Learner'); await page.fill('#newp [name=school]', 'Test Junior School'); await page.click('#newp button[type=submit]');
-  await page.waitForSelector('.hero h1');
+  console.log('Practice with Play the steps');
+  await signInLearner(page, BASE, { name: 'Brian Otieno' });
   await go('#/t/g7-whole/practice'); await page.waitForSelector('.qcard');
   await page.fill('.qcard textarea.work', '1 + 1 = 2');
   if (await page.$('.qcard input[type=radio]')) await page.check('.qcard input[type=radio] >> nth=0'); else for (const inp of await page.$$('.qcard input.ans')) await inp.fill('1');
