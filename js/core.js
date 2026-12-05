@@ -624,6 +624,7 @@
    */
   function checkWorking(text, ctx = {}) {
     const kind = ctx.kind || 'arith';
+    if (kind === 'words') return String(text || '').split(/\n/).map((line) => ({ line, status: 'skip', msg: '' }));
     const algebra = kind !== 'arith';
     const lines = String(text || '').split(/\n/);
     const out = [];

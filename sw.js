@@ -1,6 +1,6 @@
 /* Hatua offline support: network first, fall back to the cached copy. */
-const CACHE = 'hatua-v2';
-const FILES = ['./', 'index.html', 'css/style.css?v=2', 'js/config.js?v=2', 'js/core.js?v=2', 'js/gen.js?v=2', 'js/topics-g7.js?v=2', 'js/topics-g8.js?v=2', 'js/sketch.js?v=2', 'js/cloud.js?v=2', 'js/clip.js?v=2', 'js/app.js?v=2', 'manifest.json', 'icons/icon.svg', 'icons/icon-192.png', 'icons/qr.svg', 'icons/qr-domain.svg'];
+const CACHE = 'hatua-v3';
+const FILES = ['./', 'index.html', 'css/style.css?v=3', 'js/config.js?v=3', 'js/core.js?v=3', 'js/gen.js?v=3', 'js/topics-g7.js?v=3', 'js/topics-g8.js?v=3', 'js/topics-sci7.js?v=3', 'js/sketch.js?v=3', 'js/cloud.js?v=3', 'js/clip.js?v=3', 'js/app.js?v=3', 'manifest.json', 'icons/icon.svg', 'icons/icon-192.png', 'icons/qr.svg', 'icons/qr-domain.svg'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

@@ -12,6 +12,8 @@
   /** turn maths text into words a speech engine reads correctly */
   function spoken(text) {
     return plain(text)
+      .replace(/g\/cm³/g, ' grams per cubic centimetre').replace(/kg\/m³/g, ' kilograms per cubic metre').replace(/m\/s\b/g, ' metres per second')
+      .replace(/cm³/g, ' cubic centimetres').replace(/m³/g, ' cubic metres').replace(/m²/g, ' square metres').replace(/(\d) ?V\b/g, '$1 volts')
       .replace(/(\d+) (\d+)\/(\d+)/g, '$1 and $2 over $3')
       .replace(/(\d+)\/(\d+)/g, '$1 over $2')
       .replace(/\^2|²/g, ' squared').replace(/\^3|³/g, ' cubed').replace(/\^(-?\d+)/g, ' to the power $1')
@@ -34,11 +36,12 @@
     const idea = firstP ? firstP.innerHTML : '';
     let seed = 7; for (const ch of t.id) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
     const q = makeQ(t.id, 0, seed || 1);
-    const scenes = [{ kind: 'title', sub: 'Grade ' + t.grade + ' · ' + t.sub, title: t.title, beats: [{ say: 'Grade ' + t.grade + '. ' + t.title + '. Let us see what this topic is about.' }] }];
+    const scenes = [{ kind: 'title', sub: 'Grade ' + t.grade + ' ' + ((H.subjectOf && H.subjectOf(t.subject).short) || '') + ' · ' + t.sub, title: t.title, beats: [{ say: 'Grade ' + t.grade + '. ' + t.title + '. Let us see what this topic is about.' }] }];
     if (heads.length) scenes.push({ kind: 'list', title: 'In this topic you will learn', items: heads, beats: [{ say: 'In this topic you will learn:' }].concat(heads.map((h) => ({ say: h + '.' }))) });
     if (idea) scenes.push({ kind: 'idea', title: 'The key idea', html: idea, beats: [{ say: spoken(idea) }] });
     if (q) scenes.push(exampleScene(q, 'Watch a worked example'));
-    scenes.push({ kind: 'end', title: 'Your turn', text: 'Read the lesson below, then practise. Remember: show every step of your working.', beats: [{ say: 'Now it is your turn. Read the lesson, then practise. Remember to show every step of your working.' }] });
+    const maths = (t.subject || 'maths') === 'maths';
+    scenes.push({ kind: 'end', title: 'Your turn', text: maths ? 'Read the lesson below, then practise. Remember: show every step of your working.' : 'Read the lesson below, then practise. Explain each answer in your own words.', beats: [{ say: maths ? 'Now it is your turn. Read the lesson, then practise. Remember to show every step of your working.' : 'Now it is your turn. Read the lesson, then practise, and explain each answer in your own words.' }] });
     return scenes;
   }
   function exampleScene(q, title) {

@@ -189,7 +189,12 @@
     return esc(a || '—');
   };
 
+  const isWords = (q) => !!(q.ctx && q.ctx.kind === 'words');
   function workingReport(text, q) {
+    if (q.ctx && q.ctx.kind === 'words') {
+      const t = String(text || '').trim();
+      return t ? `<blockquote class="expl">${esc(t).replace(/\n/g, '<br>')}</blockquote>` : '<p class="muted">No explanation written.</p>';
+    }
     const res = H.checkWorking(text, q.ctx || { kind: 'arith' });
     const rows = res.filter((r) => r.line.trim());
     if (!rows.length) return '<p class="muted">No working written.</p>';
@@ -201,7 +206,8 @@
       <ol>${rows.map((r) => `<li class="w-${r.status}" title="${title[r.status]}"><i>${icon[r.status]}</i><code>${prettyText(r.line)}</code>${r.msg ? `<small>${esc(r.msg)}</small>` : ''}</li>`).join('')}</ol></div>`;
   }
   function modelWorking(q) {
-    return `<div class="model"><div class="row between nomargin"><h5>Model working</h5><button class="btn small playsteps noprint" type="button" data-t="${esc(q.topicId)}" data-g="${q.genIndex}" data-s="${q.seed}">▶ Play the steps</button></div><ol>${q.steps.map((s) => `<li>${pretty(esc(s))}</li>`).join('')}</ol><p class="final">Answer: <b>${pretty(q.answerText)}</b></p></div>`;
+    const W = isWords(q);
+    return `<div class="model"><div class="row between nomargin"><h5>${W ? 'Why this is the answer' : 'Model working'}</h5><button class="btn small playsteps noprint" type="button" data-t="${esc(q.topicId)}" data-g="${q.genIndex}" data-s="${q.seed}">▶ Play the steps</button></div><ol>${q.steps.map((s) => `<li>${pretty(esc(s))}</li>`).join('')}</ol><p class="final">Answer: <b>${pretty(q.answerText)}</b></p></div>`;
   }
 
   // "Play the steps": animate the model working of this exact question
@@ -218,7 +224,7 @@
     [/^#?\/?$/, home],
     [/^#\/learners$/, learners],
     [/^#\/t\/([\w-]+)(?:\/(learn|practice|assess))?$/, topic],
-    [/^#\/test\/(7|8)$/, termTest],
+    [/^#\/test\/(7|8)(?:\/([a-z]+))?$/, termTest],
     [/^#\/r\/([\w-]+)$/, result],
     [/^#\/progress$/, progress],
     [/^#\/teacher$/, teacher],
@@ -339,16 +345,21 @@
     setNav('home');
     const p = me();
     const g = Number(sessionStorage.getItem('hatua.grade')) || p.grade;
-    const topics = H.TOPICS.filter((t) => t.grade === g);
+    const subs = H.SUBJECTS.filter((x) => H.TOPICS.some((t) => t.subject === x.id && t.grade === g));
+    let sj = sessionStorage.getItem('hatua.subject') || 'maths';
+    if (!subs.some((x) => x.id === sj)) sj = 'maths';
+    const S = H.subjectOf(sj);
+    const topics = H.TOPICS.filter((t) => t.grade === g && t.subject === sj);
     const strands = [...new Set(topics.map((t) => t.strand))];
     app.innerHTML = `
       <section class="hero">
         <p class="eyebrow">Hujambo, ${esc(p.name.split(' ')[0])}</p>
-        <h1>Grade ${g} Mathematics</h1>
-        <p>Learn a topic, practise with instant feedback, then take the assessment. <b>Show every step</b> — Hatua checks your working line by line.</p>
+        <h1>Grade ${g} ${esc(S.name)}</h1>
+        <p>${sj === 'maths' ? 'Learn a topic, practise with instant feedback, then take the assessment. <b>Show every step</b> — Hatua checks your working line by line.' : 'Learn a topic, watch its short clip, practise with instant feedback, then take the assessment. <b>Explain your answers</b> and show working for calculations.'}</p>
+        ${subs.length > 1 ? `<div class="seg tabs subj" role="tablist" aria-label="Subject">${subs.map((x) => `<button role="tab" aria-selected="${x.id === sj}" class="${x.id === sj ? 'on' : ''}" data-sj="${x.id}">${esc(x.short)}</button>`).join('')}</div>` : ''}
         <div class="row">
           <div class="seg tabs" role="tablist" aria-label="Grade">${[7, 8].map((x) => `<button role="tab" aria-selected="${x === g}" class="${x === g ? 'on' : ''}" data-g="${x}">Grade ${x}</button>`).join('')}</div>
-          <a class="btn" href="#/test/${g}">Grade ${g} mixed test</a>
+          <a class="btn" href="#/test/${g}${sj === 'maths' ? '' : '/' + sj}">Grade ${g} ${esc(S.short)} mixed test</a>
         </div>
       </section>
       ${strands.map((s) => `<section class="strand"><h2>${esc(s)}</h2><div class="grid topics">${topics.filter((t) => t.strand === s).map((t) => {
@@ -358,15 +369,17 @@
           <span class="bar"><i style="width:${st.s.n ? st.s.avg : 0}%"></i></span></a>`;
       }).join('')}</div></section>`).join('')}`;
     $$('[data-g]').forEach((b) => b.addEventListener('click', () => { sessionStorage.setItem('hatua.grade', b.dataset.g); home(); }));
+    $$('[data-sj]').forEach((b) => b.addEventListener('click', () => { sessionStorage.setItem('hatua.subject', b.dataset.sj); home(); }));
   }
 
   /* ---------------- topic ---------------- */
   function topic(id, tab = 'learn') {
     const t = topicById(id);
     if (!t) return home();
+    sessionStorage.setItem('hatua.subject', t.subject); sessionStorage.setItem('hatua.grade', t.grade);
     setNav('home');
     app.innerHTML = `
-      <nav class="crumbs"><a href="#/">Grade ${t.grade}</a> › ${esc(t.strand)}</nav>
+      <nav class="crumbs"><a href="#/" data-gosj="${t.subject}">Grade ${t.grade} ${esc(H.subjectOf(t.subject).short)}</a> › ${esc(t.strand)}</nav>
       <header class="thead"><span class="sub big">${t.sub}</span><h1>${esc(t.title)}</h1></header>
       <div class="seg tabs wide" role="tablist">
         ${[['learn', 'Learn'], ['practice', 'Practice'], ['assess', 'Assessment']].map(([k, l]) => `<a role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" href="#/t/${id}/${k}">${l}</a>`).join('')}
@@ -419,8 +432,8 @@
         streak = r.ok ? streak + 1 : 0;
         $('#fb').innerHTML = `
           <div class="note ${r.ok ? 'good' : 'bad'}"><b>${r.ok ? 'Correct! ' + (tries > 1 ? '(on try ' + tries + ')' : '') : 'Not quite.'}</b> ${esc(r.msg)}</div>
-          <h4>Your working, checked</h4>${workingReport(work, q)}
-          ${r.ok || tries >= 2 ? modelWorking(q) : `<p class="muted">Look at any ✗ lines above, fix your working and try again — or <button class="linkbtn" id="show" type="button">show the model working</button>.</p>`}
+          <h4>${isWords(q) ? 'Your reasoning' : 'Your working, checked'}</h4>${workingReport(work, q)}
+          ${r.ok || tries >= 2 ? modelWorking(q) : isWords(q) ? `<p class="muted">Read the question again, think about the lesson and try again — or <button class="linkbtn" id="show" type="button">show the explanation</button>.</p>` : `<p class="muted">Look at any ✗ lines above, fix your working and try again — or <button class="linkbtn" id="show" type="button">show the model working</button>.</p>`}
           ${r.ok || tries >= 2 ? `<div class="row"><button class="btn primary" id="nxt" type="button">Next question →</button></div>` : ''}`;
         const nx = $('#nxt'); if (nx) { nx.addEventListener('click', next); nx.focus(); }
         const sh = $('#show'); if (sh) sh.addEventListener('click', () => { sh.closest('p').outerHTML = modelWorking(q) + `<div class="row"><button class="btn primary" id="nxt2" type="button">Next question →</button></div>`; $('#nxt2').addEventListener('click', next); });
@@ -430,10 +443,11 @@
   }
   function workBox(q, value) {
     const mcq = q.ans.type === 'mcq';
+    const words = q.ctx && q.ctx.kind === 'words';
     return `<div class="workwrap">
-      <label class="wlabel" for="w-${q.seed}">Your working <small>${mcq ? '— explain how you chose your answer' : '— one step per line'}</small></label>
-      ${keypad()}
-      <textarea class="work" id="w-${q.seed}" rows="${mcq ? 3 : 6}" spellcheck="false" autocapitalize="off" placeholder="${mcq ? 'e.g. I compared … because …' : 'e.g.\n3/4 + 1/6\n= 9/12 + 2/12\n= 11/12'}">${esc(value || '')}</textarea>
+      <label class="wlabel" for="w-${q.seed}">${words ? 'Your reasoning' : 'Your working'} <small>${mcq ? '— explain how you chose your answer' : '— one step per line'}</small></label>
+      ${words ? '' : keypad()}
+      <textarea class="work" id="w-${q.seed}" rows="${mcq ? 3 : 6}" spellcheck="false" autocapitalize="off" placeholder="${words ? 'e.g. I chose this because …' : mcq ? 'e.g. I compared … because …' : 'e.g.\n3/4 + 1/6\n= 9/12 + 2/12\n= 11/12'}">${esc(value || '')}</textarea>
       <details class="skd" ${q.needsSketch ? 'open' : ''}><summary>${q.needsSketch ? 'Sketch pad — draw your construction' : 'Sketch pad (optional)'}</summary><div class="skhost"></div></details>
     </div>`;
   }
@@ -471,26 +485,36 @@
       const gens = [...t.gens.keys()];
       const R = H.rng(seed32());
       while (order.length < QPER) order.push(...R.shuffle(gens));
-      const items = order.slice(0, QPER).map((gi) => ({ topicId: t.id, genIndex: gi, seed: seed32(), answer: '', working: '', sketch: null }));
+      const used = new Set();
+      const items = order.slice(0, QPER).map((gi) => {
+        // new seed until this question differs from the others in the assessment (small fact banks can repeat)
+        let seed = seed32();
+        for (let k = 0; k < 25; k++) { const q = makeQ(t.id, gi, seed); if (!q || !used.has(q.q)) { if (q) used.add(q.q); break; } seed = seed32(); }
+        return { topicId: t.id, genIndex: gi, seed, answer: '', working: '', sketch: null };
+      });
       runAssessment({ id: H.uuid(), kind: 'topic', topicId: t.id, title: t.sub + ' ' + t.title, grade: t.grade, items, started: Date.now() });
     });
     if (draft) $('#resume').addEventListener('click', () => runAssessment(draft));
   }
-  function termTest(g) {
+  function termTest(g, sj) {
     g = Number(g);
+    sj = H.SUBJECTS.some((x) => x.id === sj) ? sj : 'maths';
+    const S = H.subjectOf(sj);
+    const key = testKey(g, sj);
+    sessionStorage.setItem('hatua.subject', sj); sessionStorage.setItem('hatua.grade', g);
     setNav('home');
-    const ts = H.TOPICS.filter((t) => t.grade === g);
+    const ts = H.TOPICS.filter((t) => t.grade === g && t.subject === sj);
     const p = me();
-    const s = attemptSummary(p.id, 'test' + g);
-    const draft = DB.drafts[p.id + ':test' + g];
-    app.innerHTML = `<nav class="crumbs"><a href="#/">Grade ${g}</a> › Mixed test</nav>
-      <div class="card"><h1>Grade ${g} mixed test</h1>
-      <ul class="ticks"><li>${ts.length} questions — one from every sub-strand</li><li>Show your working for every question</li><li>Scores are worked out when you submit</li><li>First attempt = first mark, then up to ${MAXA - 1} retries with new questions. Final mark = average of all attempts.</li></ul>
+    const s = attemptSummary(p.id, key);
+    const draft = DB.drafts[p.id + ':' + key];
+    app.innerHTML = `<nav class="crumbs"><a href="#/" data-gosj="${sj}">Grade ${g} ${esc(S.short)}</a> › Mixed test</nav>
+      <div class="card"><h1>Grade ${g} ${esc(S.name)} mixed test</h1>
+      <ul class="ticks"><li>${ts.length} questions — one from every sub-strand</li><li>${sj === 'maths' ? 'Show your working for every question' : 'Explain every answer; show working for calculations'}</li><li>Scores are worked out when you submit</li><li>First attempt = first mark, then up to ${MAXA - 1} retries with new questions. Final mark = average of all attempts.</li></ul>
       ${startButtons(s, draft, 'test')}</div>
       ${triesCard(s)}`;
     const gb = $('#go'); if (gb) gb.addEventListener('click', () => {
       const items = ts.map((t) => ({ topicId: t.id, genIndex: Math.floor(Math.random() * t.gens.length), seed: seed32(), answer: '', working: '', sketch: null }));
-      runAssessment({ id: H.uuid(), kind: 'test', topicId: 'test' + g, title: 'Grade ' + g + ' mixed test', grade: g, items, started: Date.now() });
+      runAssessment({ id: H.uuid(), kind: 'test', topicId: key, title: 'Grade ' + g + (sj === 'maths' ? '' : ' ' + S.short) + ' mixed test', grade: g, items, started: Date.now() });
     });
     if (draft) $('#resume').addEventListener('click', () => runAssessment(draft));
   }
@@ -611,11 +635,11 @@
         ${mismatch ? `<p class="note warn small">This question was made by an older version of Hatua. The learner saw: “${esc(it.qText)}”</p>` : ''}
         <div class="qtext">${pretty(q.q)}</div>
         <p><b>Answer given:</b> ${pretty(answerShown(q, it.answer))} ${r.msg ? `<small class="muted">(${esc(r.msg)})</small>` : ''}</p>
-        <h5>Working</h5>${workingReport(it.working || '', q)}
+        <h5>${isWords(q) ? 'Reasoning' : 'Working'}</h5>${workingReport(it.working || '', q)}
         ${sketchOk ? `<img class="sk-img" alt="Learner's sketch" src="${it.sketch}">` : ''}
         ${opts.teacher ? `<div class="tmark" data-k="${k}"><label>Method marks <select data-f="m"><option value="">—</option>${[0, 1, 2].map((v) => `<option ${String(m.m) === String(v) ? 'selected' : ''}>${v}</option>`).join('')}</select> / 2</label><label>Comment <input data-f="c" maxlength="200" value="${esc(m.c || '')}"></label></div>`
           : m.m !== undefined || m.c ? `<p class="note">Teacher: ${m.m !== undefined && m.m !== '' ? `<b>${esc(m.m)}/2 method marks</b> ` : ''}${esc(m.c || '')}</p>` : ''}
-        <details ${r.ok ? '' : 'open'}><summary>Show model working</summary>${modelWorking(q)}</details>
+        <details ${r.ok ? '' : 'open'}><summary>${isWords(q) ? 'Show the explanation' : 'Show model working'}</summary>${modelWorking(q)}</details>
       </section>`;
     }).join('');
   }
@@ -634,7 +658,7 @@
     const owner = DB.profiles.find((x) => x.id === f.pid) || {};
     const acct = !!owner.acct;
     const S = attemptSummary(f.pid, a.topicId);
-    const retryHref = a.kind === 'test' ? '#/test/' + a.topicId.replace('test', '') : '#/t/' + a.topicId + '/assess';
+    const retryHref = a.kind === 'test' ? '#/test/' + a.topicId.replace('test', '').replace('-', '/') : '#/t/' + a.topicId + '/assess';
     app.innerHTML = `
       <nav class="crumbs"><a href="#/progress">My work</a> › ${esc(a.title)}</nav>
       <section class="card scorecard">
@@ -838,7 +862,12 @@
     TC = r;
     const L = r.learners;
     const keys = [...new Set(r.attempts.map((a) => a.akey))].sort((x, y) => akeyOrder(x) - akeyOrder(y));
-    const titleOf = (k) => { const t = topicById(k); return t ? t.sub + ' ' + t.title : 'Grade ' + k.replace('test', '') + ' mixed test'; };
+    const titleOf = (k) => {
+      const t = topicById(k);
+      if (t) return (t.subject === 'maths' ? '' : H.subjectOf(t.subject).short + ' ') + t.sub + ' ' + t.title;
+      const m = /^test(\d)(?:-([a-z]+))?$/.exec(k);
+      return m ? 'Grade ' + m[1] + (m[2] ? ' ' + H.subjectOf(m[2]).short : '') + ' mixed test' : k;
+    };
     const sel = sessionStorage.getItem('hatua.tfilter.' + cid) || '';
     const rowsFor = (k) => L.map((l) => {
       const at = r.attempts.filter((a) => a.learner === l.id && a.akey === k).sort((x, y) => x.no - y.no);
@@ -898,7 +927,9 @@
       if (!rpcFail(x)) { toast('Class deleted.'); location.hash = '#/teacher'; }
     });
   }
-  function akeyOrder(k) { const i = H.TOPICS.findIndex((t) => t.id === k); return i >= 0 ? i : 1000 + Number(k.replace('test', '')); }
+  function akeyOrder(k) { const i = H.TOPICS.findIndex((t) => t.id === k); return i >= 0 ? i : 1000 + (parseInt(k.replace('test', ''), 10) || 0); }
+  /** assessment key of a mixed test; maths keeps the original 'test7' / 'test8' */
+  function testKey(g, sj) { return 'test' + g + (sj && sj !== 'maths' ? '-' + sj : ''); }
   function methodSum(at) {
     let got = 0, out = 0, any = false;
     at.forEach((a) => { Object.keys(a.marks || {}).forEach((k) => { const v = a.marks[k].m; if (v !== '' && v != null) { any = true; got += Number(v); } }); out += a.items.length * 2; });
@@ -1040,8 +1071,8 @@
   function about() {
     setNav('');
     app.innerHTML = `<article class="card lesson"><h1>About Hatua</h1>
-      <p><b>Hatua</b> (Kiswahili for “step”) helps Junior School learners learn Mathematics one step at a time. It covers every sub-strand in the KICD Grade 7 and Grade 8 Mathematics curriculum designs (2024): Numbers, Algebra, Measurements, Geometry, and Data Handling and Probability.</p>
-      <p>Every question is generated by the computer, and its answer and model working are worked out by the computer too. Automated tests check tens of thousands of generated questions to make sure every model answer is correct and every model step passes the working checker.</p>
+      <p><b>Hatua</b> (Kiswahili for “step”) helps Junior School learners learn one step at a time. It covers every sub-strand in the KICD Grade 7 and Grade 8 <b>Mathematics</b> curriculum designs (2024), and the KICD <b>Integrated Science</b> designs (revised 2024), with more subjects on the way.</p>
+      <p>Maths questions and science calculations are generated by the computer, and their answers and model working are worked out by the computer too. Science fact questions come from question banks written to the curriculum design. Automated tests check tens of thousands of generated questions to make sure every model answer is correct and every model step passes the working checker.</p>
       ${QR ? `<h2>Open Hatua on a phone</h2><p>Scan this code with the phone camera:</p><img class="qr big" src="${QR}" alt="QR code that opens ${esc(SITE.replace(/^https?:\/\//, ''))}" width="180" height="180">` : ''}
       <h2>Privacy</h2>
       <h3>Practising without an account</h3><ul><li>Names, answers and working are stored <b>only in this browser</b> on this device.</li><li>Nothing leaves the device unless you download a report and send it yourself.</li><li>Clearing the browser’s data deletes your saved work, so download reports you need to keep.</li></ul>

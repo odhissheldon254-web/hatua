@@ -259,3 +259,12 @@ textarea.work { width: 100%; font-size: 1rem; line-height: 1.7; padding: 10px 12
  body.printslips main > .lcard > :not(#slips) { display: none !important; }
  .slip { break-inside: avoid; }
 }
+
+/* ---- subjects (v3) ---- */
+.seg.subj { margin: .6rem 0 .2rem; flex-wrap: wrap; }
+.hazrow { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .8rem; margin: .6rem 0 1rem; }
+.hazrow figure { margin: 0; text-align: center; font-size: .9rem; }
+.hazrow figcaption { margin-top: .3rem; text-align: left; }
+svg.haz { width: 72px; height: 72px; }
+.hazq svg.haz { width: 96px; height: 96px; display: block; margin: .2rem 0 .6rem; }
+blockquote.expl { margin: .3rem 0; padding: .5rem .8rem; border-left: 3px solid #0b7a53; background: rgba(11, 122, 83, .06); border-radius: 4px; white-space: normal; }

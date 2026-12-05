@@ -109,7 +109,19 @@
     return s + '</svg>';
   }
 
-  H.G = { f, M, ksh, MINUS, neg, sgn, mcq, ex, numberLine, barChart, lineGraph, grid };
+  /** one question from a bank of [question, correct, [wrong…], explanation] rows */
+  function fact(r, bank) {
+    const [q, a, wrong, why] = r.pick(bank);
+    return { q, ans: mcq(r, a, r.shuffle(wrong)), answerText: a, steps: [].concat(why), ctx: { kind: 'words' } };
+  }
+
+  H.G = { f, M, ksh, MINUS, neg, sgn, mcq, ex, numberLine, barChart, lineGraph, grid, fact, fmt: fmtNum };
   H.TOPICS = H.TOPICS || [];
-  H.addTopic = (t) => H.TOPICS.push(t);
+  H.addTopic = (t) => H.TOPICS.push(Object.assign({ subject: 'maths' }, t));
+  /** subjects in the order shown; a subject appears once it has topics */
+  H.SUBJECTS = [
+    { id: 'maths', name: 'Mathematics', short: 'Maths' },
+    { id: 'sci', name: 'Integrated Science', short: 'Science' },
+  ];
+  H.subjectOf = (id) => H.SUBJECTS.find((x) => x.id === id) || H.SUBJECTS[0];
 })(typeof window !== 'undefined' ? window : globalThis);
