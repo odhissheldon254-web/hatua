@@ -13,7 +13,7 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   const shot = (n) => page.screenshot({ path: `${SHOTS}/${n}.png` });
 
   await go('#/learners');
-  await page.fill('#newp [name=name]', 'Science Tester'); await page.click('#newp button[type=submit]');
+  await page.fill('#newp [name=name]', 'Science Tester'); await page.fill('#newp [name=school]', 'Test Junior School'); await page.click('#newp button[type=submit]');
   await page.waitForSelector('.hero h1');
   assert((await page.textContent('.hero h1')).includes('Grade 7 Mathematics'), 'home still opens on Maths');
   await page.click('[data-sj=sci]'); await page.waitForTimeout(200);

@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 :root {
   --ink: #1d2433; --muted: #5f6b7a; --paper: #f7f5ef; --card: #fff; --line: #e4e0d6;
   --green: #0b5d40; --green2: #0b7a53; --mint: #e7f4ee; --sun: #f4c542; --sunbg: #fff7dc;
@@ -57,7 +58,8 @@ main { max-width: 900px; margin: 0 auto; padding: 18px 16px 40px; outline: none;
 .seg legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .seg button, .seg a { border: 0; background: transparent; padding: 8px 16px; border-radius: 9px; font: inherit; font-weight: 650; color: var(--muted); cursor: pointer; text-decoration: none; }
 .seg .on { background: #fff; color: var(--green); box-shadow: var(--shadow); }
-.tabs.wide { display: flex; } .tabs.wide a { flex: 1; text-align: center; }
+.tabs.wide { display: flex; } .tabs.wide a, .tabs.wide button { flex: 1 1 0; min-width: 0; text-align: center; }
+@media (max-width: 480px) { .tabs.wide a, .tabs.wide button { padding: 8px 2px; font-size: .86rem; } }
 fieldset.seg { display: flex; flex-wrap: wrap; gap: 8px; background: none; padding: 0; }
 fieldset.seg label { display: flex; align-items: center; gap: 6px; background: #f1efe8; padding: 8px 14px; border-radius: 10px; flex-direction: row; font-weight: 600; }
 
@@ -107,9 +109,11 @@ svg.grid { max-width: 300px; }
 
 /* questions */
 .qcard { padding: 18px 18px 20px; }
-.qtop { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.qtop { display: flex; align-items: center; justify-content: flex-start; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .pill { background: var(--mint); color: var(--green); font-weight: 700; font-size: .85rem; padding: 4px 10px; border-radius: 999px; }
 .pill.r { background: var(--redbg); color: var(--red); }
+.pill.hard { background: #fde7d7; color: #9a3412; }
+.qtop .muted { margin-left: auto; text-align: right; }
 .qtext { font-size: 1.12rem; margin: 4px 0 14px; }
 .workwrap { background: #fbfaf6; border: 1px dashed #d6d0c1; border-radius: 12px; padding: 12px; margin: 8px 0 14px; }
 .wlabel { font-weight: 700; display: block; margin-bottom: 6px; } .wlabel small { font-weight: 400; color: var(--muted); }

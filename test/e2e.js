@@ -21,7 +21,7 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   await page.check('#tup [name=ok]'); await page.click('#tup button[type=submit]');
   await page.waitForSelector('#newc');
   assert((await page.textContent('main')).includes('Mwalimu Jane Mwangi'), 'teacher dashboard shows the teacher');
-  await page.fill('#newc [name=name]', '7 Blue'); await page.click('#newc button[type=submit]');
+  await page.fill('#newc [name=name]', '7 Blue'); await page.fill('#newc [name=school]', 'Test Junior School'); await page.click('#newc button[type=submit]');
   await page.waitForSelector('.bigcode b');
   const code = (await page.textContent('.bigcode b')).trim();
   assert(/^[A-Z2-9]{6}$/.test(code), 'class code made: ' + code);
@@ -127,7 +127,7 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
 
   console.log('Guest practice still works, with Play the steps');
   await go('#/learners');
-  await page.fill('#newp [name=name]', 'Guest Learner'); await page.click('#newp button[type=submit]');
+  await page.fill('#newp [name=name]', 'Guest Learner'); await page.fill('#newp [name=school]', 'Test Junior School'); await page.click('#newp button[type=submit]');
   await page.waitForSelector('.hero h1');
   await go('#/t/g7-whole/practice'); await page.waitForSelector('.qcard');
   await page.fill('.qcard textarea.work', '1 + 1 = 2');

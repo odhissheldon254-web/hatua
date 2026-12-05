@@ -3,7 +3,7 @@
   'use strict';
   const H = window.H;
   const app = document.getElementById('app');
-  const APPV = 3;
+  const APPV = 5;
   const QPER = 8; // questions per topic assessment
 
   /* ---------------- helpers ---------------- */
@@ -69,7 +69,7 @@
     const id = acctId(LS.learner.id);
     let p = DB.profiles.find((x) => x.id === id);
     if (!p) { p = { id, created: Date.now() }; DB.profiles.push(p); }
-    Object.assign(p, { name: LS.learner.name, grade: LS.class.grade, cls: LS.class.name, school: '', acct: true, username: LS.learner.username, code: LS.class.code });
+    Object.assign(p, { name: LS.learner.name, grade: LS.class.grade, cls: LS.class.name, school: LS.class.school || '', acct: true, username: LS.learner.username, code: LS.class.code });
     return p;
   }
   if (LS) { ensureAcctProfile(); save(); }
@@ -124,7 +124,7 @@
         for (const s of r.attempts) {
           let a = mine.find((x) => x.id === s.id);
           if (!a) {
-            a = { id: s.id, kind: s.kind, topicId: s.akey, title: s.title, grade: p.grade, items: s.items, at: s.at, v: APPV, learner: { name: p.name, grade: p.grade, cls: p.cls, school: '' } };
+            a = { id: s.id, kind: s.kind, topicId: s.akey, title: s.title, grade: p.grade, items: s.items, at: s.at, v: APPV, learner: { name: p.name, grade: p.grade, cls: p.cls, school: p.school || "" } };
             Object.assign(a, rescore(a)); mine.push(a);
           }
           a.no = s.no; a.sent = true; delete a.rejected;
@@ -288,7 +288,7 @@
   const routes = [
     [/^#?\/?$/, home],
     [/^#\/learners$/, learners],
-    [/^#\/t\/([\w-]+)(?:\/(learn|practice|assess))?$/, topic],
+    [/^#\/t\/([\w-]+)(?:\/(learn|practice|challenge|assess))?$/, topic],
     [/^#\/test\/(7|8)(?:\/([a-z]+))?$/, termTest],
     [/^#\/r\/([\w-]+)$/, result],
     [/^#\/progress$/, progress],
@@ -355,7 +355,7 @@
         <label>Full name<input name="name" required maxlength="60" autocomplete="name" placeholder="e.g. Achieng Wanjiru"></label>
         <fieldset class="seg"><legend>Grade</legend><label><input type="radio" name="grade" value="7" checked> Grade 7</label><label><input type="radio" name="grade" value="8"> Grade 8</label></fieldset>
         <label>Class / stream <small>(optional)</small><input name="cls" maxlength="30" placeholder="e.g. 7 Blue"></label>
-        <label>School <small>(optional)</small><input name="school" maxlength="80"></label>
+        <label>School<input name="school" required minlength="2" maxlength="80" placeholder="e.g. Kilimani Junior School"></label>
         <button class="btn primary" type="submit">Continue</button>
         <p class="muted small">Your name is stored only on this device and in reports you choose to download.</p>
       </form>`;
@@ -399,7 +399,9 @@
       const fd = new FormData(e.target);
       const name = String(fd.get('name')).trim().replace(/\s+/g, ' ');
       if (!name) return;
-      const p = { id: uid(), name, grade: Number(fd.get('grade')), cls: String(fd.get('cls') || '').trim(), school: String(fd.get('school') || '').trim(), created: Date.now() };
+      const school = String(fd.get('school') || '').trim().replace(/\s+/g, ' ');
+      if (school.length < 2) { toast('Type the name of your school.', true); return; }
+      const p = { id: uid(), name, grade: Number(fd.get('grade')), cls: String(fd.get('cls') || '').trim(), school, created: Date.now() };
       DB.profiles.push(p); DB.current = p.id; save();
       go();
     });
@@ -453,7 +455,7 @@
       <nav class="crumbs"><a href="#/" data-gosj="${t.subject}">Grade ${t.grade} ${esc(H.subjectOf(t.subject).short)}</a> › ${esc(t.strand)}</nav>
       <header class="thead"><span class="sub big">${t.sub}</span><h1>${esc(t.title)}</h1></header>
       <div class="seg tabs wide" role="tablist">
-        ${[['learn', 'Learn'], ['practice', 'Practice'], ['assess', 'Assessment']].map(([k, l]) => `<a role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" href="#/t/${id}/${k}">${l}</a>`).join('')}
+        ${[['learn', 'Learn'], ['practice', 'Practice']].concat(H.hardIndexes(t).length ? [['challenge', 'Challenge']] : [], [['assess', 'Assessment']]).map(([k, l]) => `<a role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" href="#/t/${id}/${k}">${l}</a>`).join('')}
       </div>
       <div id="pane"></div>`;
     const pane = $('#pane');
@@ -462,21 +464,24 @@
         <article class="card lesson">${t.lesson}</article><div class="row end"><a class="btn primary" href="#/t/${id}/practice">Start practising →</a></div>`;
       $('.clipstart', pane).addEventListener('click', () => H.clip.mount($('.cliphost', pane), H.clip.topicScenes(t, makeQ), { pretty, autoplay: true }));
     } else if (tab === 'practice') practice(t, pane);
+    else if (tab === 'challenge' && H.hardIndexes(t).length) practice(t, pane, true);
     else assessIntro(t, pane);
   }
 
   /* ---------------- practice ---------------- */
-  function practice(t, pane) {
+  function practice(t, pane, hardOnly) {
     const p = me();
-    let gi = Math.floor(Math.random() * t.gens.length);
+    const pool = hardOnly ? H.hardIndexes(t) : [...t.gens.keys()];
+    let pi = Math.floor(Math.random() * pool.length), gi;
     let streak = 0;
     function next() {
-      gi = (gi + 1 + Math.floor(Math.random() * Math.max(1, t.gens.length - 1))) % t.gens.length;
+      pi = (pi + 1 + Math.floor(Math.random() * Math.max(1, pool.length - 1))) % pool.length;
+      gi = pool[pi];
       const q = makeQ(t.id, gi, seed32());
       let tries = 0;
       pane.innerHTML = `
         <div class="card qcard">
-          <div class="qtop"><span class="pill">Practice</span><span class="muted">${streak ? '🔥 ' + streak + ' in a row' : 'Show your working, then check'}</span></div>
+          <div class="qtop"><span class="pill${H.isHard(q) ? ' hard' : ''}">${H.isHard(q) ? 'Challenge' : 'Practice'}</span><span class="muted">${streak ? '🔥 ' + streak + ' in a row' : 'Show your working, then check'}</span></div>
           <div class="qtext">${pretty(q.q)}</div>
           ${workBox(q)}
           ${answerField(q, 'p')}
@@ -615,7 +620,7 @@
         <nav class="crumbs"><span>${esc(A.title)}</span></nav>
         <div class="dots" role="navigation" aria-label="Questions">${qs.map((qq, k) => `<button type="button" class="dot ${k === i ? 'cur' : ''} ${answered(A.items[k], qq) && done(A.items[k], qq) ? 'done' : answered(A.items[k], qq) || A.items[k].working ? 'half' : ''}" data-k="${k}" aria-label="Question ${k + 1}">${k + 1}</button>`).join('')}</div>
         <div class="card qcard">
-          <div class="qtop"><span class="pill">Question ${i + 1} of ${qs.length}</span>${A.kind === 'test' ? `<span class="muted">${esc(topicById(q.topicId).sub + ' ' + topicById(q.topicId).title)}</span>` : ''}</div>
+          <div class="qtop"><span class="pill">Question ${i + 1} of ${qs.length}</span>${H.isHard(q) ? '<span class="pill hard">Challenge</span>' : ''}${A.kind === 'test' ? `<span class="muted">${esc(topicById(q.topicId).sub + ' ' + topicById(q.topicId).title)}</span>` : ''}</div>
           <div class="qtext">${pretty(q.q)}</div>
           ${workBox(q, it.working)}
           ${answerField(q, 'a' + i, it.answer)}
@@ -1071,28 +1076,31 @@
     if (r && r.error === 'signin') { await C.teacher.signOut(); return teacherSignIn(); }
     if (rpcFail(r)) { app.innerHTML = `<div class="card"><p>Could not load your classes.</p><button class="btn" type="button" onclick="location.reload()">Try again</button></div>`; return; }
     const t = r.teacher || {};
+    const sup = t.role === 'supervisor';
     app.innerHTML = `
-      <section class="hero small"><h1>Teacher</h1><p>${t.name ? 'Mwalimu ' + esc(t.name) : esc(C.teacher.session().email)}${t.school ? ' · ' + esc(t.school) : ''}</p></section>
+      <section class="hero small"><h1>${sup ? 'Supervisor' : 'Teacher'}</h1><p>${t.name ? (sup ? esc(t.name) + ' · supervisor' : 'Mwalimu ' + esc(t.name)) : esc(C.teacher.session().email)}${t.school ? ' · ' + esc(t.school) : ''}</p></section>
       ${testNote()}
-      ${r.classes.length ? `<div class="grid topics">${r.classes.map((c) => `<a class="card topic" href="#/teacher/c/${esc(c.id)}"><span class="sub">Grade ${c.grade}</span><b>${esc(c.name)}</b><span class="meta">Class code <strong class="code">${esc(c.code)}</strong> · ${c.learners} learner${c.learners === 1 ? '' : 's'}</span></a>`).join('')}</div>` : `<div class="card"><p>Start by creating a class. Each class gets a <b>class code</b> that its learners use to sign in.</p></div>`}
+      ${r.classes.length ? `<div class="grid topics">${r.classes.map((c) => `<a class="card topic" href="#/teacher/c/${esc(c.id)}"><span class="sub">Grade ${c.grade}${c.school ? ' · ' + esc(c.school) : ' · <span class="r">no school set</span>'}</span><b>${esc(c.name)}</b><span class="meta">Class code <strong class="code">${esc(c.code)}</strong> · ${c.learners} learner${c.learners === 1 ? '' : 's'}</span></a>`).join('')}</div>` : `<div class="card"><p>Start by creating a class. Each class gets a <b>class code</b> that its learners use to sign in.</p></div>`}
       <form class="card form" id="newc"><h2>Create a class</h2>
         <label>Class name<input name="name" required maxlength="40" placeholder="e.g. 7 Blue"></label>
+        <label>Learners’ school<input name="school" required minlength="2" maxlength="80" value="${esc(t.school || '')}" placeholder="e.g. Kilimani Junior School"></label>
         <fieldset class="seg"><legend>Grade</legend><label><input type="radio" name="grade" value="7" checked> Grade 7</label><label><input type="radio" name="grade" value="8"> Grade 8</label></fieldset>
         <button class="btn primary" type="submit">Create class</button></form>
-      <div class="card"><h2>Your details</h2><form class="form" id="tme"><label>Your name<input name="name" maxlength="60" value="${esc(t.name || '')}"></label><label>School<input name="school" maxlength="80" value="${esc(t.school || '')}"></label><button class="btn" type="submit">Save</button></form></div>
+      <div class="card"><h2>Your details</h2><form class="form" id="tme"><label>Your name<input name="name" maxlength="60" value="${esc(t.name || '')}"></label><label>School or organisation <small>(optional)</small><input name="school" maxlength="80" value="${esc(t.school || '')}"></label><fieldset class="seg"><legend>I am a</legend><label><input type="radio" name="role" value="teacher" ${sup ? '' : 'checked'}> Teacher</label><label><input type="radio" name="role" value="supervisor" ${sup ? 'checked' : ''}> Supervisor</label></fieldset><button class="btn" type="submit">Save</button></form></div>
       <div class="row"><a class="btn ghost" href="#/teacher/files">Open report files from learners without accounts</a><button class="btn ghost" id="tout" type="button">Sign out</button></div>`;
     $('#newc').addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
-      const x = await trpc('hatua_create_class', { p_name: String(fd.get('name')).trim(), p_grade: Number(fd.get('grade')) });
+      const x = await trpc('hatua_create_class', { p_name: String(fd.get('name')).trim(), p_grade: Number(fd.get('grade')), p_school: String(fd.get('school')).trim() });
       if (x && x.error === 'too_many') { toast('You already have 30 classes.', true); return; }
+      if (x && x.error === 'school') { toast('Type the learners’ school for this class.', true); return; }
       if (rpcFail(x)) return;
       location.hash = '#/teacher/c/' + x.id;
     });
     $('#tme').addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
-      const x = await trpc('hatua_teacher_upsert', { p_name: String(fd.get('name')), p_school: String(fd.get('school')) });
+      const x = await trpc('hatua_teacher_upsert', { p_name: String(fd.get('name')), p_school: String(fd.get('school')), p_role: String(fd.get('role') || 'teacher') });
       if (!rpcFail(x)) { toast('Saved.'); teacher(); }
     });
     $('#tout').addEventListener('click', async () => { await C.teacher.signOut(); teacher(); });
@@ -1100,9 +1108,9 @@
 
   function teacherSignIn() {
     app.innerHTML = `
-      <section class="hero small"><h1>Teacher</h1><p>Create classes, give learners their sign-in details, and see every assessment with the learner’s working.</p></section>
+      <section class="hero small"><h1>Teachers &amp; supervisors</h1><p>Create classes, give learners their sign-in details, set daily work, and see every assessment with the learner’s working.</p></section>
       ${testNote()}
-      <div class="seg tabs wide" role="tablist"><button class="on" data-tab="in" type="button">Sign in</button><button data-tab="up" type="button">Create a teacher account</button></div>
+      <div class="seg tabs wide" role="tablist"><button class="on" data-tab="in" type="button">Sign in</button><button data-tab="up" type="button">New teacher</button><button data-tab="sup" type="button">New supervisor</button></div>
       <form class="card form" id="tin">
         <label>Email<input name="email" type="email" required autocomplete="email"></label>
         <label>Password<input name="pw" type="password" required autocomplete="current-password" minlength="8"></label>
@@ -1110,17 +1118,25 @@
         <button class="linkbtn" id="forgot" type="button">Forgot your password?</button>
       </form>
       <form class="card form" id="tup" hidden>
+        <input type="hidden" name="role" value="teacher">
+        <p class="note small" id="suphelp" hidden>Supervisors are not class teachers — for example a head of department, tutor, parent or programme lead. A supervisor account can do everything a teacher account can: create classes, add learners, set daily work and see results.</p>
         <label>Your name<input name="name" required maxlength="60" autocomplete="name" placeholder="e.g. Jane Mwangi"></label>
-        <label>School<input name="school" maxlength="80" placeholder="e.g. Kilimani Junior School"></label>
+        <label><span id="schlab">School</span> <small>(optional)</small><input name="school" maxlength="80" placeholder="e.g. Kilimani Junior School"></label>
         <label>Email<input name="email" type="email" required autocomplete="email"></label>
         <label>Password <small>(at least 8 characters)</small><input name="pw" type="password" required minlength="8" autocomplete="new-password"></label>
-        <label class="check"><input type="checkbox" name="ok" required> <span>I am a teacher. I will only add learners whose school or parents have agreed to Hatua keeping their name, class and assessment work.</span></label>
-        <button class="btn primary" type="submit">Create account</button>
+        <label class="check"><input type="checkbox" name="ok" required> <span id="okt">I am a teacher. I will only add learners whose school or parents have agreed to Hatua keeping their name, class and assessment work.</span></label>
+        <button class="btn primary" type="submit">Create teacher account</button>
       </form>
       <p class="muted small"><a href="#/teacher/files">Open report files</a> from learners who practise without an account (no teacher account needed).</p>`;
     $$('[data-tab]').forEach((b) => b.addEventListener('click', () => {
       $$('[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
-      $('#tin').hidden = b.dataset.tab !== 'in'; $('#tup').hidden = b.dataset.tab !== 'up';
+      const sup = b.dataset.tab === 'sup';
+      $('#tin').hidden = b.dataset.tab !== 'in'; $('#tup').hidden = b.dataset.tab === 'in';
+      $('#tup [name=role]').value = sup ? 'supervisor' : 'teacher';
+      $('#suphelp').hidden = !sup;
+      $('#schlab').textContent = sup ? 'School or organisation' : 'School';
+      $('#okt').textContent = (sup ? 'I supervise learners or teachers.' : 'I am a teacher.') + ' I will only add learners whose school or parents have agreed to Hatua keeping their name, class and assessment work.';
+      $('#tup button[type=submit]').textContent = sup ? 'Create supervisor account' : 'Create teacher account';
     }));
     const busy = (f, on, label) => { const b = $('button[type=submit]', f); b.disabled = on; b.textContent = label; };
     $('#tin').addEventListener('submit', async (e) => {
@@ -1134,11 +1150,12 @@
     $('#tup').addEventListener('submit', async (e) => {
       e.preventDefault(); const f = e.target, fd = new FormData(f);
       busy(f, true, 'Creating…');
-      let r; try { r = await C.teacher.signUp(String(fd.get('email')).trim(), String(fd.get('pw')), String(fd.get('name')).trim(), String(fd.get('school')).trim()); } catch (err) { r = { error: 'No internet connection. Connect and try again.' }; }
-      busy(f, false, 'Create account');
+      const role = String(fd.get('role')) === 'supervisor' ? 'supervisor' : 'teacher';
+      let r; try { r = await C.teacher.signUp(String(fd.get('email')).trim(), String(fd.get('pw')), String(fd.get('name')).trim(), String(fd.get('school')).trim(), role); } catch (err) { r = { error: 'No internet connection. Connect and try again.' }; }
+      busy(f, false, role === 'supervisor' ? 'Create supervisor account' : 'Create teacher account');
       if (r.error) { toast(r.error, true); return; }
       if (r.confirm) { app.innerHTML = `<div class="card"><h1>Check your email</h1><p>We sent a link to <b>${esc(fd.get('email'))}</b>. Open it to confirm your account, then come back and sign in.</p><a class="btn primary" href="#/teacher" onclick="location.reload()">Back to sign in</a></div>`; return; }
-      await trpc('hatua_teacher_upsert', { p_name: String(fd.get('name')).trim(), p_school: String(fd.get('school')).trim() });
+      await trpc('hatua_teacher_upsert', { p_name: String(fd.get('name')).trim(), p_school: String(fd.get('school')).trim(), p_role: role });
       teacher();
     });
     $('#forgot').addEventListener('click', async () => {
@@ -1189,7 +1206,8 @@
     const shown = sel && keys.indexOf(sel) >= 0 ? rowsFor(sel) : [].concat(...keys.map(rowsFor)).filter((x) => x.at.length);
     app.innerHTML = `
       <nav class="crumbs"><a href="#/teacher">Your classes</a> › ${esc(r.class.name)}</nav>
-      <section class="card classhead"><div><span class="sub">Grade ${r.class.grade}</span><h1>${esc(r.class.name)}</h1>
+      ${r.class.school ? '' : `<form class="card form note warn" id="setsch"><b>Add this class’s school.</b> Every learner must belong to a school, and it shows on their reports.<label>Learners’ school<input name="school" required minlength="2" maxlength="80" placeholder="e.g. Kilimani Junior School"></label><button class="btn primary" type="submit">Save school</button></form>`}
+      <section class="card classhead"><div><span class="sub">Grade ${r.class.grade}${r.class.school ? ' · ' + esc(r.class.school) : ''}</span><h1>${esc(r.class.name)}</h1>
         <p>Learners sign in at <b>${esc(SITE.replace(/^https?:\/\//, ''))}</b> with</p></div>
         <div class="bigcode"><span>Class code</span><b>${esc(r.class.code)}</b></div>${QR ? `<img class="qr" src="${QR}" alt="QR code that opens Hatua" width="96" height="96">` : ''}</section>
       ${testNote()}
@@ -1219,6 +1237,12 @@
         <div id="slips"></div></div>
       <details class="card"><summary>Delete this class</summary><p>This removes the class, all its learners and all their assessments. It cannot be undone.</p><button class="btn" id="delc" type="button">Delete ${esc(r.class.name)}</button></details>`;
     const f = $('#flt'); if (f) f.addEventListener('change', () => { sessionStorage.setItem('hatua.tfilter.' + cid, f.value); teacherClass(cid); });
+    const ss = $('#setsch'); if (ss) ss.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const x = await trpc('hatua_set_class_school', { p_class: cid, p_school: String(new FormData(ss).get('school')).trim() });
+      if (x && x.error === 'school') { toast('Type the school name.', true); return; }
+      if (!rpcFail(x)) { toast('School saved.'); teacherClass(cid); }
+    });
     $('#rules').addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -1445,7 +1469,7 @@
       <h2>Privacy</h2>
       <h3>Practising without an account</h3><ul><li>Names, answers and working are stored <b>only in this browser</b> on this device.</li><li>Nothing leaves the device unless you download a report and send it yourself.</li><li>Clearing the browser’s data deletes your saved work, so download reports you need to keep.</li></ul>
       <h3>Signing in with a class code</h3><ul><li>Your teacher creates your account. Hatua stores only your name, your username, your class and your assessment work (answers, working and sketches). There is no email address, phone number or photo.</li><li>Only <b>your teacher</b> can see your work. Your PIN is stored scrambled, so nobody can read it, not even the teacher.</li><li>When you sign out on a shared phone, your work is removed from that phone. It stays safe for your teacher.</li><li>Your teacher can delete your account and all your work at any time.</li></ul>
-      <h3>Teachers</h3><ul><li>Teacher accounts store a name, school, email and password (stored scrambled by the sign-in service).</li><li>Learners are children, so teachers must only add learners whose school or parents have agreed.</li></ul>
+      <h3>Teachers and supervisors</h3><ul><li>Teacher and supervisor accounts store a name, an optional school or organisation, an email and a password (stored scrambled by the sign-in service). Both have the same powers, and each sees only their own classes.</li><li>Every class records the learners’ school.</li><li>Learners are children, so teachers and supervisors must only add learners whose school or parents have agreed.</li></ul>
       <h2>Limits</h2><ul><li>Constructions are done with real instruments on paper; Hatua checks your measurements (within a tolerance) and keeps your sketch for your teacher.</li><li>The mobile money and postal tables are samples for practice, not real tariffs.</li><li>Hatua is independent and is not an official KICD or KNEC product.</li></ul>
       <p class="muted small">Version ${APPV}</p></article>`;
   }

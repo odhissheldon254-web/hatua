@@ -1,8 +1,8 @@
 -- Hatua database. Run once in Supabase → SQL Editor. Safe to re-run.
 --
 -- Who can do what
---   • Teachers sign in with email + password (Supabase Auth). A teacher sees
---     only their own classes, learners and attempts.
+--   • Teachers and supervisors sign in with email + password (Supabase Auth). Both have
+--     the same powers: each sees only their own classes, learners and attempts.
 --   • Learners have no email. A teacher creates them; they sign in with the
 --     class code + username + 4-digit PIN and get a session token.
 --     After 5 wrong PINs the learner is locked for 15 minutes.
@@ -66,6 +66,12 @@ create table if not exists public.hatua_attempts (
 );
 create index if not exists hatua_attempts_learner on public.hatua_attempts (learner_id);
 
+-- teacher or supervisor (v5): same powers, different title
+alter table public.hatua_teachers add column if not exists role text not null default 'teacher' check (role in ('teacher', 'supervisor'));
+
+-- each class belongs to a school (v5): learners must have one; teachers and supervisors need not
+alter table public.hatua_classes add column if not exists school text not null default '' check (char_length(school) <= 80);
+
 -- study plan (v3): class rules set by the teacher, the learner's own plan, and every practice question
 alter table public.hatua_classes add column if not exists req_practice int not null default 20 check (req_practice between 0 and 100);
 alter table public.hatua_classes add column if not exists req_assess int not null default 2 check (req_assess between 0 and 10);
@@ -116,36 +122,53 @@ language sql volatile security definer set search_path = public, extensions as $
 $$;
 
 -- ---------- teacher functions ----------
-create or replace function public.hatua_teacher_upsert(p_name text, p_school text) returns json
+-- (v5 added p_role; the old two-argument version is removed so the website's call is never ambiguous)
+drop function if exists public.hatua_teacher_upsert(text, text);
+create or replace function public.hatua_teacher_upsert(p_name text, p_school text, p_role text default null) returns json
 language plpgsql security definer set search_path = public as $$
 begin
   if auth.uid() is null then return json_build_object('error', 'signin'); end if;
-  insert into public.hatua_teachers (id, name, school)
-  values (auth.uid(), left(coalesce(trim(p_name), ''), 60), left(coalesce(trim(p_school), ''), 80))
+  if p_role is not null and p_role not in ('teacher', 'supervisor') then return json_build_object('error', 'role'); end if;
+  insert into public.hatua_teachers (id, name, school, role)
+  values (auth.uid(), left(coalesce(trim(p_name), ''), 60), left(coalesce(trim(p_school), ''), 80), coalesce(p_role, 'teacher'))
   on conflict (id) do update
     set name = case when excluded.name <> '' then excluded.name else hatua_teachers.name end,
-        school = case when excluded.school <> '' then excluded.school else hatua_teachers.school end;
-  return (select json_build_object('id', t.id, 'name', t.name, 'school', t.school) from public.hatua_teachers t where t.id = auth.uid());
+        school = case when p_school is not null then excluded.school else hatua_teachers.school end,
+        role = coalesce(p_role, hatua_teachers.role);
+  return (select json_build_object('id', t.id, 'name', t.name, 'school', t.school, 'role', t.role) from public.hatua_teachers t where t.id = auth.uid());
 end $$;
 
+-- The first time a new account opens its dashboard, keep the name, school and role it signed up with
+-- (they wait in the sign-up details while the email is being confirmed).
 create or replace function public.hatua_teacher_home() returns json
-language plpgsql stable security definer set search_path = public as $$
+language plpgsql security definer set search_path = public as $$
+declare m jsonb;
 begin
   if auth.uid() is null then return json_build_object('error', 'signin'); end if;
+  if not exists (select 1 from public.hatua_teachers where id = auth.uid()) then
+    select coalesce(raw_user_meta_data, '{}'::jsonb) into m from auth.users where id = auth.uid();
+    insert into public.hatua_teachers (id, name, school, role)
+    values (auth.uid(), left(coalesce(trim(m->>'name'), ''), 60), left(coalesce(trim(m->>'school'), ''), 80),
+            case when m->>'role' = 'supervisor' then 'supervisor' else 'teacher' end)
+    on conflict do nothing;
+  end if;
   return json_build_object(
-    'teacher', (select json_build_object('name', t.name, 'school', t.school) from public.hatua_teachers t where t.id = auth.uid()),
-    'classes', coalesce((select json_agg(json_build_object('id', c.id, 'name', c.name, 'grade', c.grade, 'code', c.code,
+    'teacher', (select json_build_object('name', t.name, 'school', t.school, 'role', t.role) from public.hatua_teachers t where t.id = auth.uid()),
+    'classes', coalesce((select json_agg(json_build_object('id', c.id, 'name', c.name, 'grade', c.grade, 'code', c.code, 'school', c.school,
         'learners', (select count(*) from public.hatua_learners l where l.class_id = c.id)) order by c.created_at)
       from public.hatua_classes c where c.teacher_id = auth.uid()), '[]'::json));
 end $$;
 
-create or replace function public.hatua_create_class(p_name text, p_grade int) returns json
+-- (v5 added p_school, which is required; the old version is removed)
+drop function if exists public.hatua_create_class(text, int);
+create or replace function public.hatua_create_class(p_name text, p_grade int, p_school text default null) returns json
 language plpgsql security definer set search_path = public, extensions as $$
 declare v_code text; v_id uuid; v_alpha constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; i int;
 begin
   if auth.uid() is null then return json_build_object('error', 'signin'); end if;
   if p_grade not in (7, 8) then return json_build_object('error', 'grade'); end if;
   if char_length(trim(coalesce(p_name, ''))) not between 1 and 40 then return json_build_object('error', 'name'); end if;
+  if char_length(trim(coalesce(p_school, ''))) not between 2 and 80 then return json_build_object('error', 'school'); end if;
   insert into public.hatua_teachers (id) values (auth.uid()) on conflict do nothing;
   if (select count(*) from public.hatua_classes where teacher_id = auth.uid()) >= 30 then return json_build_object('error', 'too_many'); end if;
   loop
@@ -155,8 +178,18 @@ begin
     end loop;
     exit when not exists (select 1 from public.hatua_classes where code = v_code);
   end loop;
-  insert into public.hatua_classes (teacher_id, name, grade, code) values (auth.uid(), trim(p_name), p_grade, v_code) returning id into v_id;
+  insert into public.hatua_classes (teacher_id, name, grade, code, school) values (auth.uid(), trim(p_name), p_grade, v_code, trim(p_school)) returning id into v_id;
   return json_build_object('id', v_id, 'code', v_code);
+end $$;
+
+-- Set the school of a class (classes made before v5 have none).
+create or replace function public.hatua_set_class_school(p_class uuid, p_school text) returns json
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.hatua_teacher_owns_class(p_class) then return json_build_object('error', 'denied'); end if;
+  if char_length(trim(coalesce(p_school, ''))) not between 2 and 80 then return json_build_object('error', 'school'); end if;
+  update public.hatua_classes set school = trim(p_school) where id = p_class;
+  return json_build_object('ok', true);
 end $$;
 
 create or replace function public.hatua_delete_class(p_class uuid) returns json
@@ -217,7 +250,7 @@ begin
   if not public.hatua_teacher_owns_class(p_class) then return json_build_object('error', 'denied'); end if;
   return json_build_object(
     'today', public.hatua_today(),
-    'class', (select json_build_object('id', c.id, 'name', c.name, 'grade', c.grade, 'code', c.code,
+    'class', (select json_build_object('id', c.id, 'name', c.name, 'grade', c.grade, 'code', c.code, 'school', c.school,
         'rules', json_build_object('practice', c.req_practice, 'assess', c.req_assess, 'days', c.study_days)) from public.hatua_classes c where c.id = p_class),
     'learners', coalesce((select json_agg(json_build_object('id', l.id, 'name', l.display_name, 'username', l.username,
         'locked', l.locked_until is not null and l.locked_until > now(), 'plan', l.plan,
@@ -272,7 +305,7 @@ create or replace function public.hatua_learner_login(p_code text, p_username te
 language plpgsql security definer set search_path = public, extensions as $$
 declare l record; v_token text;
 begin
-  select ln.*, c.name as cname, c.grade, c.code into l
+  select ln.*, c.name as cname, c.grade, c.code, c.school into l
   from public.hatua_learners ln join public.hatua_classes c on c.id = ln.class_id
   where c.code = upper(trim(coalesce(p_code, ''))) and ln.username = lower(trim(coalesce(p_username, '')));
   if l.id is null then return json_build_object('error', 'wrong'); end if;
@@ -293,7 +326,7 @@ begin
   values (encode(digest(v_token, 'sha256'), 'hex'), l.id, now() + interval '60 days');
   return json_build_object('token', v_token,
     'learner', json_build_object('id', l.id, 'name', l.display_name, 'username', l.username),
-    'class', json_build_object('name', l.cname, 'grade', l.grade, 'code', l.code));
+    'class', json_build_object('name', l.cname, 'grade', l.grade, 'code', l.code, 'school', l.school));
 end $$;
 
 create or replace function public.hatua_learner_logout(p_token text) returns json
@@ -397,14 +430,14 @@ end $$;
 
 -- ---------- who may call what ----------
 revoke all on function public.hatua_token_learner(text), public.hatua_teacher_owns_class(uuid), public.hatua_new_pin(), public.hatua_today() from public, anon, authenticated;
-revoke all on function public.hatua_teacher_upsert(text, text), public.hatua_teacher_home(), public.hatua_create_class(text, int),
+revoke all on function public.hatua_teacher_upsert(text, text, text), public.hatua_teacher_home(), public.hatua_create_class(text, int, text),
   public.hatua_delete_class(uuid), public.hatua_add_learner(uuid, text), public.hatua_reset_pin(uuid), public.hatua_delete_learner(uuid),
   public.hatua_class_detail(uuid), public.hatua_attempt_full(uuid), public.hatua_set_marks(uuid, jsonb),
-  public.hatua_set_class_rules(uuid, int, int, int) from public, anon;
-grant execute on function public.hatua_teacher_upsert(text, text), public.hatua_teacher_home(), public.hatua_create_class(text, int),
+  public.hatua_set_class_rules(uuid, int, int, int), public.hatua_set_class_school(uuid, text) from public, anon;
+grant execute on function public.hatua_teacher_upsert(text, text, text), public.hatua_teacher_home(), public.hatua_create_class(text, int, text),
   public.hatua_delete_class(uuid), public.hatua_add_learner(uuid, text), public.hatua_reset_pin(uuid), public.hatua_delete_learner(uuid),
   public.hatua_class_detail(uuid), public.hatua_attempt_full(uuid), public.hatua_set_marks(uuid, jsonb),
-  public.hatua_set_class_rules(uuid, int, int, int) to authenticated;
+  public.hatua_set_class_rules(uuid, int, int, int), public.hatua_set_class_school(uuid, text) to authenticated;
 revoke all on function public.hatua_learner_login(text, text, text), public.hatua_learner_logout(text), public.hatua_my_attempts(text),
   public.hatua_submit_attempt(text, uuid, text, text, text, jsonb, int, int),
   public.hatua_save_plan(text, jsonb), public.hatua_log_practice(text, jsonb) from public;

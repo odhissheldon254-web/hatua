@@ -64,8 +64,8 @@
       live: true,
       teacher: {
         session: () => store.get(TS_KEY),
-        async signUp(email, password, name, school) {
-          const j = await call('/auth/v1/signup', { email, password, data: { name, school } });
+        async signUp(email, password, name, school, role) {
+          const j = await call('/auth/v1/signup', { email, password, data: { name, school, role: role === 'supervisor' ? 'supervisor' : 'teacher' } });
           if (!j || j.error) return { error: (j && j.error) || 'Could not create the account.' };
           if (j.access_token) { keep(j, email); return { ok: true }; }
           return { ok: true, confirm: true };
@@ -112,23 +112,27 @@
     const F = {
       async hatua_teacher_upsert(db, a) {
         const id = me(); if (!id) return err('signin');
-        const t = db.teachers[id] = db.teachers[id] || { name: '', school: '' };
+        if (a.p_role != null && ['teacher', 'supervisor'].indexOf(a.p_role) < 0) return err('role');
+        const t = db.teachers[id] = db.teachers[id] || { name: '', school: '', role: 'teacher' };
         if (a.p_name) t.name = String(a.p_name).trim().slice(0, 60);
-        if (a.p_school) t.school = String(a.p_school).trim().slice(0, 80);
-        return { id, name: t.name, school: t.school };
+        if (a.p_school != null) t.school = String(a.p_school).trim().slice(0, 80);
+        if (a.p_role) t.role = a.p_role;
+        return { id, name: t.name, school: t.school, role: t.role || 'teacher' };
       },
       async hatua_teacher_home(db) {
         const id = me(); if (!id) return err('signin');
-        return { teacher: db.teachers[id] || null, classes: db.classes.filter((c) => c.teacher_id === id).map((c) => ({ id: c.id, name: c.name, grade: c.grade, code: c.code, learners: db.learners.filter((l) => l.class_id === c.id).length })) };
+        const t = db.teachers[id] || null;
+        return { teacher: t && { name: t.name, school: t.school, role: t.role || 'teacher' }, classes: db.classes.filter((c) => c.teacher_id === id).map((c) => ({ id: c.id, name: c.name, grade: c.grade, code: c.code, school: c.school || '', learners: db.learners.filter((l) => l.class_id === c.id).length })) };
       },
       async hatua_create_class(db, a) {
         const id = me(); if (!id) return err('signin');
         if (![7, 8].includes(Number(a.p_grade))) return err('grade');
         const name = String(a.p_name || '').trim(); if (!name || name.length > 40) return err('name');
+        const school = String(a.p_school || '').trim(); if (school.length < 2 || school.length > 80) return err('school');
         if (db.classes.filter((c) => c.teacher_id === id).length >= 30) return err('too_many');
         let code; do { code = ''; for (let i = 0; i < 6; i++) code += ALPHA[rand(32)]; } while (db.classes.some((c) => c.code === code));
-        const c = { id: H.uuid(), teacher_id: id, name, grade: Number(a.p_grade), code, at: Date.now(), req_practice: 20, req_assess: 2, study_days: 31 };
-        db.classes.push(c); db.teachers[id] = db.teachers[id] || { name: '', school: '' };
+        const c = { id: H.uuid(), teacher_id: id, name, grade: Number(a.p_grade), code, school, at: Date.now(), req_practice: 20, req_assess: 2, study_days: 31 };
+        db.classes.push(c); db.teachers[id] = db.teachers[id] || { name: '', school: '', role: 'teacher' };
         return { id: c.id, code };
       },
       async hatua_delete_class(db, a) {
@@ -179,10 +183,16 @@
           const k = x.learner_id + '|' + x.day + '|' + x.topic;
           const g = (agg[k] = agg[k] || { l: x.learner_id, d: x.day, t: x.topic, n: 0, c: 0 }); g.n++; if (x.ok) g.c++;
         });
-        return { today: today(), class: { id: c.id, name: c.name, grade: c.grade, code: c.code, rules: rulesOf(c) },
+        return { today: today(), class: { id: c.id, name: c.name, grade: c.grade, code: c.code, school: c.school || '', rules: rulesOf(c) },
           learners: ls.map((l) => ({ id: l.id, name: l.name, username: l.username, locked: l.locked > Date.now(), plan: l.plan || null, plan_at: l.plan_at || null })).sort((x, y) => x.name.localeCompare(y.name)),
           attempts: db.attempts.filter((x) => ids.includes(x.learner_id)).map((x) => ({ id: x.id, learner: x.learner_id, akey: x.akey, kind: x.kind, title: x.title, no: x.no, score: x.score, max: x.max, marks: x.marks, at: x.at, items: strip(x.items) })),
           practice: Object.values(agg) };
+      },
+      async hatua_set_class_school(db, a) {
+        if (!owns(db, a.p_class)) return err('denied');
+        const school = String(a.p_school || '').trim(); if (school.length < 2 || school.length > 80) return err('school');
+        db.classes.find((x) => x.id === a.p_class).school = school;
+        return { ok: true };
       },
       async hatua_set_class_rules(db, a) {
         if (!owns(db, a.p_class)) return err('denied');
@@ -217,7 +227,7 @@
         l.fails = 0; l.locked = 0;
         const token = H.uuid().replace(/-/g, '') + H.uuid().replace(/-/g, '');
         db.sessions[await sha256(token)] = { learner: l.id, expires: Date.now() + 60 * 864e5 };
-        return { token, learner: { id: l.id, name: l.name, username: l.username }, class: { name: c.name, grade: c.grade, code: c.code } };
+        return { token, learner: { id: l.id, name: l.name, username: l.username }, class: { name: c.name, grade: c.grade, code: c.code, school: c.school || '' } };
       },
       async hatua_learner_logout(db, a) { delete db.sessions[await sha256(String(a.p_token || ''))]; return { ok: true }; },
       async hatua_my_attempts(db, a) {
@@ -273,13 +283,13 @@
       live: false,
       teacher: {
         session: () => store.get(TS_KEY),
-        async signUp(email, password, name, school) {
+        async signUp(email, password, name, school, role) {
           email = String(email).trim().toLowerCase();
           if (password.length < 8) return { error: 'Use a password of at least 8 characters.' };
           const db = load();
           if (db.users.some((u) => u.email === email)) return { error: 'That email already has an account. Sign in instead.' };
           const u = { id: H.uuid(), email, salt: H.uuid() }; u.pwh = await sha256(u.salt + password);
-          db.users.push(u); db.teachers[u.id] = { name: String(name || '').slice(0, 60), school: String(school || '').slice(0, 80) };
+          db.users.push(u); db.teachers[u.id] = { name: String(name || '').slice(0, 60), school: String(school || '').slice(0, 80), role: role === 'supervisor' ? 'supervisor' : 'teacher' };
           store.set(KEY, db); store.set(TS_KEY, { uid: u.id, email });
           return { ok: true };
         },

@@ -2,7 +2,7 @@
    working checker; the stated answer must pass the answer checker. */
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const root = path.join(__dirname, '..');
-for (const f of ['js/core.js', 'js/gen.js', 'js/topics-g7.js', 'js/topics-g8.js', 'js/topics-sci7.js']) {
+for (const f of ['js/core.js', 'js/gen.js', 'js/topics-g7.js', 'js/topics-g8.js', 'js/topics-sci7.js', 'js/topics-sci8.js', 'js/challenge.js']) {
   if (fs.existsSync(path.join(root, f))) vm.runInThisContext(fs.readFileSync(path.join(root, f), 'utf8'), { filename: f });
 }
 const H = globalThis.H;
@@ -14,7 +14,7 @@ function answerInput(q) {
   const a = q.ans;
   const t = plain(q.answerText);
   switch (a.type) {
-    case 'num': return t.replace(/^KES\s*/, '').replace(/\s*(g\/cm³|cm²|m²|cm³|m³|km\/h|m\/s|V|litres|packets|minutes|min|cm|mm|km|ha|m|h|s|K|°C|°|%)$/, '').replace(/^[a-zA-Z]+\s*≈\s*/, '').replace(/^x = /, '');
+    case 'num': return t.replace(/^KES\s*/, '').replace(/\s*(g\/cm³|N\/m²|km²|cm²|m²|cm³|m³|km\/h|m\/s|V|litres|packets|minutes|min|cm|mm|km|ha|m|h|s|K|°C|°|%|N|J)$/, '').replace(/^[a-zA-Z]+\s*≈\s*/, '').replace(/^x = /, '');
     case 'mcq': return String(a.correct);
     case 'time': return t.split(' (')[0];
     case 'pair': return a.values.map((v) => H.show(v));

@@ -24,7 +24,7 @@ const at = (day, hhmm) => new Date(`${day}T${hhmm}:00+03:00`);
   await page.fill('#tup [name=name]', 'Jane Mwangi'); await page.fill('#tup [name=email]', 't@example.test'); await page.fill('#tup [name=pw]', 'testpass123');
   await page.check('#tup [name=ok]'); await page.click('#tup button[type=submit]');
   await page.waitForSelector('#newc');
-  await page.fill('#newc [name=name]', '7 Blue'); await page.click('#newc button[type=submit]');
+  await page.fill('#newc [name=name]', '7 Blue'); await page.fill('#newc [name=school]', 'Test Junior School'); await page.click('#newc button[type=submit]');
   await page.waitForSelector('.bigcode b');
   const code = (await page.textContent('.bigcode b')).trim(), classUrl = page.url();
   assert((await page.inputValue('#rules [name=practice]')) === '20' && (await page.inputValue('#rules [name=assess]')) === '2', 'default rules: 20 practice, 2 assessments');
@@ -153,7 +153,7 @@ const at = (day, hhmm) => new Date(`${day}T${hhmm}:00+03:00`);
 
   console.log('Guest learner: plan is optional, kept on the phone');
   await go('#/learners');
-  await page.fill('#newp [name=name]', 'Guest Learner'); await page.click('#newp button[type=submit]');
+  await page.fill('#newp [name=name]', 'Guest Learner'); await page.fill('#newp [name=school]', 'Test Junior School'); await page.click('#newp button[type=submit]');
   await page.waitForSelector('.hero h1');
   assert((await page.textContent('main')).includes('Make a study plan'), 'guest is offered a plan, not forced');
   await go('#/plan/edit'); await page.click('#pf button[type=submit]'); await page.waitForSelector('.ttcard');

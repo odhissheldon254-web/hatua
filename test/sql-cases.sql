@@ -5,7 +5,7 @@ grant all on v to anon, authenticated;
 -- Teacher A creates a class and learners
 set role authenticated; select set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', false);
 select hatua_teacher_upsert('Mwalimu A', 'Test School');
-insert into v select 'class', (hatua_create_class('7 Blue', 7)->>'id');
+insert into v select 'class', (hatua_create_class('7 Blue', 7, 'Test Junior School')->>'id');
 do $$ declare r json; begin
   r := hatua_add_learner((select val from v where k='class')::uuid, 'Achieng Wanjiru');
   assert r->>'username' = 'achieng', 'username ' || r::text;
@@ -13,9 +13,40 @@ do $$ declare r json; begin
   insert into v values ('pin', r->>'pin'), ('lid', r->>'id');
   r := hatua_add_learner((select val from v where k='class')::uuid, 'Achieng Otieno');
   assert r->>'username' = 'achieng2', 'dup username ' || r::text;
-  assert hatua_create_class('X', 9)->>'error' = 'grade';
+  assert hatua_create_class('X', 9, 'S')->>'error' = 'grade';
+  assert hatua_create_class('X', 7)->>'error' = 'school', 'class without a school';
+  assert hatua_create_class('X', 7, '  ')->>'error' = 'school', 'blank school';
 end $$;
 insert into v select 'code', (hatua_class_detail((select val from v where k='class')::uuid)->'class'->>'code');
+
+-- Teachers and supervisors: role saved; details typed at sign-up survive email confirmation
+do $$ declare r json; begin
+  r := hatua_teacher_home();
+  assert r->'teacher'->>'role' = 'teacher', 'A is a teacher ' || r::text;
+  assert hatua_teacher_upsert('Mwalimu A', 'Test School', 'boss')->>'error' = 'role', 'bad role accepted';
+  r := hatua_teacher_upsert('Mwalimu A', '', null);
+  assert r->>'school' = '' and r->>'role' = 'teacher', 'school optional, role kept ' || r::text;
+  perform hatua_teacher_upsert('Mwalimu A', 'Test School');   -- the old two-argument call still works
+end $$;
+select set_config('request.jwt.claim.sub', '33333333-3333-3333-3333-333333333333', false);
+do $$ declare r json; c json; begin
+  r := hatua_teacher_home();   -- first visit after confirming the email
+  assert r->'teacher'->>'name' = 'Sheldon O' and r->'teacher'->>'role' = 'supervisor' and r->'teacher'->>'school' = '', 'supervisor from sign-up details ' || r::text;
+  c := hatua_create_class('Holiday group', 8, 'Kilimani Junior School');
+  assert hatua_set_class_school((c->>'id')::uuid, 'Kilimani JS')->>'ok' = 'true', 'set school';
+  assert hatua_set_class_school((c->>'id')::uuid, '')->>'error' = 'school', 'empty school refused';
+  assert hatua_class_detail((c->>'id')::uuid)->'class'->>'school' = 'Kilimani JS', 'school in class detail';
+  assert hatua_set_class_school((select val from v where k='class')::uuid, 'Hijack')->>'error' = 'denied', 'school of another''s class';
+  assert c->>'code' is not null, 'supervisor can create a class';
+  assert (hatua_add_learner((c->>'id')::uuid, 'Test Learner')->>'pin') is not null, 'supervisor can add learners';
+  assert hatua_set_class_rules((c->>'id')::uuid, 10, 1, 127)->>'ok' = 'true', 'supervisor can set rules';
+  assert hatua_class_detail((select val from v where k='class')::uuid)->>'error' = 'denied', 'supervisor cannot see a teacher''s class';
+  assert hatua_teacher_upsert('Sheldon O', null, 'teacher')->>'role' = 'teacher', 'role can be changed';
+  perform hatua_teacher_upsert('Sheldon O', null, 'supervisor');
+end $$;
+select set_config('request.jwt.claim.sub', '44444444-4444-4444-4444-444444444444', false);
+do $$ begin assert hatua_teacher_home()->'teacher'->>'role' = 'teacher', 'unknown role in sign-up details becomes teacher'; end $$;
+select set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', false);
 
 -- Teacher B cannot see or change A's class
 select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', false);
@@ -42,6 +73,7 @@ do $$ declare r json; code text := (select val from v where k='code'); pin text 
   for i in 1..4 loop assert hatua_learner_login(code, 'achieng', bad)->>'error' = 'wrong', 'wrong pin accepted'; end loop;
   r := hatua_learner_login(lower(code), ' Achieng ', pin);  -- case/space tolerant; resets fails
   assert r->>'token' is not null, 'login failed ' || r::text;
+  assert r->'class'->>'school' = 'Test Junior School', 'learner gets the class school ' || r::text;
   for i in 1..5 loop perform hatua_learner_login(code, 'achieng', bad); end loop;
   r := hatua_learner_login(code, 'achieng', pin);
   assert r->>'error' = 'locked', 'not locked after 5 fails: ' || r::text;

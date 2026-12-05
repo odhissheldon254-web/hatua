@@ -34,10 +34,12 @@ How the data is protected: Row Level Security is on for every table with no poli
 
 ## Tests
 ```
-node test/run.js 400          # maths: every generator, model answers and the working checker
+node test/run.js 400          # every generator (Maths, Science, challenge), model answers and the working checker
 ./test/sql-test.sh             # database rules on a throwaway Postgres in Docker
 node test/plan-test.js         # study plan: timetable slots, weak-subject weighting, daily targets and carry-over
 node test/e2e-plan.js <playwright-core> <url> <shots>   # study plan in a browser (test mode), a faked school week
+node test/e2e-roles.js <playwright-core> <url> <shots>  # teacher and supervisor sign-up, class schools
+node test/e2e-challenge.js <playwright-core> <url> <shots>  # challenge questions and Grade 8 Science
 node test/e2e.js <playwright-core path> http://127.0.0.1:8765/ <screenshot dir>   # browser test of accounts, retries, clips
 ```
 The test generates 400 questions from every generator and checks the following:
