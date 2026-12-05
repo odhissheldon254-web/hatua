@@ -22,19 +22,27 @@
     const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
     return Array.prototype.map.call(new Uint8Array(d), (x) => (x + 256).toString(16).slice(1)).join('');
   }
+  const linkParams = (raw) => new URLSearchParams(String(raw || '').replace(/^[#?]/, '').replace(/[#?]/g, '&'));
+  function linkError(q) {
+    if (!q.get('error') && !q.get('error_code')) return null;
+    const d = (q.get('error_code') || '') + ' ' + (q.get('error_description') || '');
+    return { error: /expired|invalid|otp/i.test(d) ? 'That email link has expired or was already used. Sign in with your email and password, or ask for a new link.' : (q.get('error_description') || 'That email link did not work.') };
+  }
   class Offline extends Error { constructor() { super('offline'); this.offline = true; } }
 
   /* ======================= Supabase (live) ======================= */
   function live() {
     const base = CFG.supabaseUrl.replace(/\/+$/, '');
-    async function call(path, body, token) {
+    // email links (confirm account, reset password) come back to this page
+    const here = () => encodeURIComponent(location.origin + location.pathname);
+    async function call(path, body, token, method = 'POST') {
       let r;
       const ctl = typeof AbortController === 'function' ? new AbortController() : null;
       const tm = ctl ? setTimeout(() => ctl.abort(), 20000) : null;
       try {
-        r = await fetch(base + path, { method: 'POST', signal: ctl ? ctl.signal : undefined,
+        r = await fetch(base + path, { method, signal: ctl ? ctl.signal : undefined,
           headers: { apikey: CFG.supabaseKey, Authorization: 'Bearer ' + (token || CFG.supabaseKey), 'Content-Type': 'application/json' },
-          body: JSON.stringify(body || {}) });
+          body: method === 'GET' ? undefined : JSON.stringify(body || {}) });
       } catch (e) { throw new Offline(); } finally { if (tm) clearTimeout(tm); }
       let j = null; try { j = await r.json(); } catch (e) { /* empty */ }
       if (!r.ok) return { error: authMsg(j), status: r.status };
@@ -65,7 +73,7 @@
       teacher: {
         session: () => store.get(TS_KEY),
         async signUp(email, password, name, school, role) {
-          const j = await call('/auth/v1/signup', { email, password, data: { name, school, role: role === 'supervisor' ? 'supervisor' : 'teacher' } });
+          const j = await call('/auth/v1/signup?redirect_to=' + here(), { email, password, data: { name, school, role: role === 'supervisor' ? 'supervisor' : 'teacher' } });
           if (!j || j.error) return { error: (j && j.error) || 'Could not create the account.' };
           if (j.access_token) { keep(j, email); return { ok: true }; }
           return { ok: true, confirm: true };
@@ -77,7 +85,24 @@
         },
         async signOut() { const t = await token().catch(() => null); store.set(TS_KEY, null); if (t) call('/auth/v1/logout', {}, t).catch(() => {}); },
         async resetPassword(email) {
-          const j = await call('/auth/v1/recover', { email });
+          const j = await call('/auth/v1/recover?redirect_to=' + here(), { email });
+          return j && j.error ? { error: j.error } : { ok: true };
+        },
+        async resend(email) {
+          const j = await call('/auth/v1/resend?redirect_to=' + here(), { type: 'signup', email });
+          return j && j.error ? { error: j.error } : { ok: true };
+        },
+        /** the address after tapping an email link: #access_token=…&type=signup|recovery, or #error=… */
+        async fromLink(raw) {
+          const q = linkParams(raw), bad = linkError(q); if (bad) return bad;
+          const at = q.get('access_token'); if (!at) return null;
+          const u = await call('/auth/v1/user', null, at, 'GET');
+          keep({ access_token: at, refresh_token: q.get('refresh_token'), expires_in: Number(q.get('expires_in')) || 3600, user: u && !u.error ? u : null }, '');
+          return { ok: true, type: q.get('type') || '' };
+        },
+        async updatePassword(password) {
+          const t = await token(); if (!t) return { error: 'Your reset link has expired. Ask for a new one.' };
+          const j = await call('/auth/v1/user', { password }, t, 'PUT');
           return j && j.error ? { error: j.error } : { ok: true };
         },
       },
@@ -301,6 +326,14 @@
         },
         async signOut() { store.set(TS_KEY, null); },
         async resetPassword() { return { error: 'Password reset emails only work once Hatua is connected to its server.' }; },
+        async resend() { return { ok: true }; },
+        async fromLink(raw) { return linkError(linkParams(raw)); },
+        async updatePassword(password) {
+          const s = store.get(TS_KEY), db = load(), u = s && db.users.find((x) => x.id === s.uid);
+          if (!u) return { error: 'Your reset link has expired. Ask for a new one.' };
+          if (password.length < 8) return { error: 'Use a password of at least 8 characters.' };
+          u.pwh = await sha256(u.salt + password); store.set(KEY, db); return { ok: true };
+        },
       },
       async rpc(name, args) {
         const fn = F[name]; if (!fn) return { error: 'unknown' };

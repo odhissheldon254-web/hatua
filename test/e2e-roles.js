@@ -14,9 +14,12 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   const shot = (n) => page.screenshot({ path: `${SHOTS}/${n}.png`, fullPage: true });
 
   console.log('Supervisor signs up with no school');
-  await go('#/teacher');
-  assert((await page.textContent('.hero h1')).includes('Teachers & supervisors'), 'page is for teachers and supervisors');
-  await page.click('[data-tab=sup]');
+  await go('#/learners');
+  assert((await page.$$eval('.whotabs a', (x) => x.map((a) => a.textContent).join(' '))) === 'Learner Teacher Supervisor', 'sign-in page offers Learner · Teacher · Supervisor');
+  assert(await page.isVisible('#lin'), 'Learner is chosen by default, with the class-code form');
+  await page.click('.whotabs a[href="#/supervisor"]'); await page.waitForSelector('#tin');
+  assert((await page.textContent('#tin h2')).includes('Supervisor sign in'), 'Supervisor tab shows supervisor sign-in');
+  await page.click('[data-tab=up]');
   assert(await page.isVisible('#suphelp'), 'supervisor tab explains what a supervisor is');
   assert(!(await page.isVisible('#tin')), 'sign-in form is hidden while signing up');
   assert((await page.textContent('#okt')).startsWith('I supervise'), 'consent wording fits a supervisor');
@@ -66,10 +69,17 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
 
   console.log('Teacher tab and guest learner');
   await page.click('#tout'); await page.waitForSelector('#tin');
-  await page.click('[data-tab=up]');
+  await go('#/teacher'); await page.click('[data-tab=up]');
   assert((await page.textContent('#okt')).startsWith('I am a teacher') && (await page.textContent('#tup')).includes('School (optional)') && !(await page.isVisible('#suphelp')), 'teacher tab wording');
   await go('#/learners');
   assert(!(await page.$('#newp')), 'no way to practise without an account');
+
+  console.log('Opening Hatua from an email link');
+  await page.goto('about:blank'); await page.goto(BASE + '#access_token=abc&refresh_token=def&expires_in=3600&type=signup'); await page.waitForTimeout(500);
+  assert((await page.evaluate(() => location.hash)) === '#/teacher' && await page.isVisible('#tin'), 'the sign-in key is removed from the address and the teacher page opens');
+  await page.goto('about:blank'); await page.goto(BASE + '#error=access_denied&error_code=otp_expired&error_description=expired'); await page.waitForSelector('.toast');
+  assert((await page.textContent('.toast')).includes('expired or was already used'), 'an expired link explains what to do');
+  await shot('r9-sign-in-chooser');
 
   assert(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close();

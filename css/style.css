@@ -345,3 +345,5 @@ fieldset.days { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .tbl.daily td, .tbl.daily th { padding: 8px 6px; }
 .tbl.daily .strip { margin: 4px 0 2px; }
 .taste { border: 2px solid var(--mint); } .tasteend { border: 2px solid var(--green); }
+.whotabs { margin: 0 0 14px; } .whotabs a { font-weight: 700; }
+.checkmail h1 { font-size: 1.5rem; }

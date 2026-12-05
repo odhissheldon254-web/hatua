@@ -1,0 +1,42 @@
+/* Live sign-in code with a fake Supabase: email links, password reset, resend.  usage: node test/auth-link-test.js */
+const assert = (c, m) => { if (!c) { console.error('FAILED: ' + m); process.exit(1); } console.log('  ✓ ' + m); };
+const mem = {}; const calls = [];
+global.window = global; global.H = {};
+global.localStorage = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+global.location = { origin: 'https://hatua.odhis.co.ke', pathname: '/' };
+global.HATUA_CONFIG = { supabaseUrl: 'https://x.supabase.co', supabaseKey: 'anon' };
+global.fetch = async (url, o) => {
+  calls.push({ url, method: o.method, body: o.body, auth: o.headers.Authorization });
+  const json = url.endsWith('/auth/v1/user') && o.method === 'GET' ? { email: 'sup@example.com' } : {};
+  return { ok: true, status: 200, json: async () => json };
+};
+require('../js/cloud.js');
+const C = H.cloud;
+(async () => {
+  assert(C.live, 'live mode');
+  await C.teacher.signUp('sup@example.com', 'password1', 'S', '', 'supervisor');
+  assert(calls[0].url === 'https://x.supabase.co/auth/v1/signup?redirect_to=' + encodeURIComponent('https://hatua.odhis.co.ke/'), 'sign-up email link comes back to Hatua');
+  assert(JSON.parse(calls[0].body).data.role === 'supervisor', 'role is sent with sign-up');
+  const r = await C.teacher.fromLink('#access_token=AT1&expires_in=3600&refresh_token=RT1&token_type=bearer&type=signup');
+  assert(r.ok && r.type === 'signup', 'confirm link is read');
+  assert(C.teacher.session().access_token === 'AT1' && C.teacher.session().refresh_token === 'RT1', 'session kept from the link');
+  assert(C.teacher.session().email === 'sup@example.com', 'email looked up for the session');
+  const g = calls.find((c) => c.method === 'GET');
+  assert(g && g.body === undefined && g.auth === 'Bearer AT1', 'user lookup is a GET with the link token and no body');
+  const rr = await C.teacher.fromLink('#access_token=AT2&expires_in=3600&refresh_token=RT2&type=recovery');
+  assert(rr.type === 'recovery', 'reset link is read as recovery');
+  await C.teacher.updatePassword('newpass99');
+  const put = calls[calls.length - 1];
+  assert(put.method === 'PUT' && put.url.endsWith('/auth/v1/user') && put.auth === 'Bearer AT2' && JSON.parse(put.body).password === 'newpass99', 'new password saved with PUT /auth/v1/user');
+  const ex = await C.teacher.fromLink('#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired');
+  assert(ex.error && /expired or was already used/.test(ex.error), 'expired link gives a clear message');
+  const ex2 = await C.teacher.fromLink('?error=access_denied&error_code=otp_expired&error_description=x');
+  assert(ex2.error, 'error in the query string is also read');
+  assert((await C.teacher.fromLink('#/teacher')) === null, 'ordinary addresses are ignored');
+  await C.teacher.resend('sup@example.com');
+  const rs = calls[calls.length - 1];
+  assert(rs.url.includes('/auth/v1/resend?redirect_to=') && JSON.parse(rs.body).type === 'signup', 'resend asks for a new sign-up email');
+  await C.teacher.resetPassword('sup@example.com');
+  assert(calls[calls.length - 1].url.includes('/auth/v1/recover?redirect_to='), 'reset email link comes back to Hatua');
+  console.log('AUTH LINK TESTS PASSED');
+})();

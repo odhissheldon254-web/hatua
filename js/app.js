@@ -289,6 +289,8 @@
   const routes = [
     [/^#?\/?$/, home],
     [/^#\/learners$/, learners],
+    [/^#\/supervisor$/, supervisor],
+    [/^#\/teacher\/password$/, teacherPassword],
     [/^#\/try$/, taste],
     [/^#\/t\/([\w-]+)(?:\/(learn|practice|challenge|assess))?$/, topic],
     [/^#\/test\/(7|8)(?:\/([a-z]+))?$/, termTest],
@@ -312,7 +314,7 @@
     for (const [re, fn] of routes) {
       const m = re.exec(h);
       if (m) {
-        const open = [learners, taste, teacher, teacherClass, teacherAttempt, teacherFiles, teacherLearner, help, about];
+        const open = [learners, taste, teacher, supervisor, teacherPassword, teacherClass, teacherAttempt, teacherFiles, teacherLearner, help, about];
         if (!(me() && me().acct) && open.indexOf(fn) < 0) { learners(); updateWho(); return; }
         let f = fn, args = m.slice(1);
         if (open.indexOf(fn) < 0 && fn !== planEdit && needsPlan(me())) { history.replaceState(null, '', '#/plan/edit'); f = planEdit; args = []; }
@@ -335,7 +337,8 @@
     const cur = me();
     const n = LS ? unsent(acctId(LS.learner.id)) : 0;
     app.innerHTML = `
-      <section class="hero small"><h1>Who is learning?</h1><p>Sign in with the class code, username and PIN from your teacher or supervisor.</p></section>
+      <section class="hero small"><h1>${LS ? 'Who is learning?' : 'Sign in to Hatua'}</h1><p>${LS ? 'You are signed in on this phone.' : 'Choose who you are. Learners sign in with the class code, username and PIN from their teacher or supervisor.'}</p></section>
+      ${LS ? '' : whoTabs('learner')}
       ${C.live ? '' : `<p class="note warn small">Test mode: Hatua is not connected to its server yet, so accounts are kept on this device only.</p>`}
       ${LS ? `<div class="card"><h2>Signed in</h2><p><b>${esc(LS.learner.name)}</b> · ${esc(LS.class.name)} (Grade ${LS.class.grade}) · username <code>${esc(LS.learner.username)}</code></p>
         ${n ? `<p class="note warn small">${n} finished assessment${n > 1 ? 's have' : ' has'} not reached your teacher yet. Connect to the internet and open Hatua again.</p>` : ''}
@@ -352,7 +355,7 @@
         <h2>No class code yet?</h2>
         <p>Try Hatua free: <b>two maths questions</b> with your working checked line by line. You get <b>three chances</b> to answer them.</p>
         <div class="row"><a class="btn primary" href="#/try">Try two questions</a></div>
-        <p class="muted small">To learn every topic, take assessments and get a study timetable, you need an account. Learners get one from their teacher or supervisor. <a href="#/teacher">Teacher or supervisor? Create an account.</a></p>
+        <p class="muted small">To learn every topic, take assessments and get a study timetable, you need an account. Learners get one from their teacher or supervisor. Teacher or supervisor? <a href="#/teacher">Teacher account</a> · <a href="#/supervisor">Supervisor account</a>.</p>
       </div>`}`;
     const go = () => { sessionStorage.removeItem('hatua.grade'); if (location.hash === '#/' || location.hash === '') route(); else location.hash = '#/'; };
     const ua = $('#useacct'); if (ua) ua.addEventListener('click', () => { DB.current = ensureAcctProfile().id; save(); go(); });
@@ -1121,14 +1124,14 @@
   const loading = (msg) => { app.innerHTML = `<div class="card"><p class="muted">${esc(msg || 'Loading…')}</p></div>`; };
   const testNote = () => (C.live ? '' : `<p class="note warn small">Test mode: Hatua is not connected to its server yet. Teacher and learner accounts made now are kept on this device only.</p>`);
 
-  async function teacher() {
+  async function teacher(mode) {
     setNav('teacher');
     const n = routeSeq;
-    if (!C.teacher.session()) return teacherSignIn();
+    if (!C.teacher.session()) return teacherSignIn(mode);
     loading();
     const r = await trpc('hatua_teacher_home');
     if (!fresh(n)) return;
-    if (r && r.error === 'signin') { await C.teacher.signOut(); return teacherSignIn(); }
+    if (r && r.error === 'signin') { await C.teacher.signOut(); return teacherSignIn(mode); }
     if (rpcFail(r)) { app.innerHTML = `<div class="card"><p>Could not load your classes.</p><button class="btn" type="button" onclick="location.reload()">Try again</button></div>`; return; }
     const t = r.teacher || {};
     const sup = t.role === 'supervisor';
@@ -1158,40 +1161,45 @@
       const x = await trpc('hatua_teacher_upsert', { p_name: String(fd.get('name')), p_school: String(fd.get('school')), p_role: String(fd.get('role') || 'teacher') });
       if (!rpcFail(x)) { toast('Saved.'); teacher(); }
     });
-    $('#tout').addEventListener('click', async () => { await C.teacher.signOut(); teacher(); });
+    $('#tout').addEventListener('click', async () => { await C.teacher.signOut(); teacher(sup ? 'supervisor' : 'teacher'); });
   }
 
-  function teacherSignIn() {
+  /** Learner · Teacher · Supervisor — shown on every sign-in page */
+  const whoTabs = (on) => `<nav class="seg tabs wide whotabs" aria-label="Sign in as">${[['learner', '#/learners', 'Learner'], ['teacher', '#/teacher', 'Teacher'], ['supervisor', '#/supervisor', 'Supervisor']].map(([k, h, l]) => `<a href="${h}" class="${k === on ? 'on' : ''}" ${k === on ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`;
+  const modeNow = () => (location.hash === '#/supervisor' ? 'supervisor' : 'teacher');
+  function supervisor() { return teacher('supervisor'); }
+
+  function teacherSignIn(mode) {
+    mode = mode || modeNow();
+    const sup = mode === 'supervisor';
     app.innerHTML = `
-      <section class="hero small"><h1>Teachers &amp; supervisors</h1><p>Create classes, give learners their sign-in details, set daily work, and see every assessment with the learner’s working.</p></section>
+      <section class="hero small"><h1>Sign in to Hatua</h1><p>${sup ? 'Supervisors — heads of department, tutors, parents or programme leads —' : 'Teachers'} create classes, give learners their sign-in details, set daily work, and see every assessment with the learner’s working.</p></section>
+      ${whoTabs(mode)}
       ${testNote()}
-      <div class="seg tabs wide" role="tablist"><button class="on" data-tab="in" type="button">Sign in</button><button data-tab="up" type="button">New teacher</button><button data-tab="sup" type="button">New supervisor</button></div>
+      <div class="seg tabs wide" role="tablist"><button class="on" data-tab="in" type="button">Sign in</button><button data-tab="up" type="button">Create ${sup ? 'a supervisor' : 'a teacher'} account</button></div>
       <form class="card form" id="tin">
+        <h2>${sup ? 'Supervisor' : 'Teacher'} sign in</h2>
         <label>Email<input name="email" type="email" required autocomplete="email"></label>
         <label>Password<input name="pw" type="password" required autocomplete="current-password" minlength="8"></label>
         <button class="btn primary" type="submit">Sign in</button>
         <button class="linkbtn" id="forgot" type="button">Forgot your password?</button>
+        <p class="muted small">Teachers and supervisors use the same sign-in. Your account type is chosen when you create it, and you can change it later under “Your details”.</p>
       </form>
       <form class="card form" id="tup" hidden>
-        <input type="hidden" name="role" value="teacher">
-        <p class="note small" id="suphelp" hidden>Supervisors are not class teachers — for example a head of department, tutor, parent or programme lead. A supervisor account can do everything a teacher account can: create classes, add learners, set daily work and see results.</p>
+        <input type="hidden" name="role" value="${mode}">
+        <p class="note small" id="suphelp" ${sup ? '' : 'hidden'}>Supervisors are not class teachers — for example a head of department, tutor, parent or programme lead. A supervisor account can do everything a teacher account can: create classes, add learners, set daily work and see results.</p>
         <label>Your name<input name="name" required maxlength="60" autocomplete="name" placeholder="e.g. Jane Mwangi"></label>
-        <label><span id="schlab">School</span> <small>(optional)</small><input name="school" maxlength="80" placeholder="e.g. Kilimani Junior School"></label>
+        <label><span id="schlab">${sup ? 'School or organisation' : 'School'}</span> <small>(optional)</small><input name="school" maxlength="80" placeholder="e.g. Kilimani Junior School"></label>
         <label>Email<input name="email" type="email" required autocomplete="email"></label>
         <label>Password <small>(at least 8 characters)</small><input name="pw" type="password" required minlength="8" autocomplete="new-password"></label>
-        <label class="check"><input type="checkbox" name="ok" required> <span id="okt">I am a teacher. I will only add learners whose school or parents have agreed to Hatua keeping their name, class and assessment work.</span></label>
-        <button class="btn primary" type="submit">Create teacher account</button>
+        <label class="check"><input type="checkbox" name="ok" required> <span id="okt">${sup ? 'I supervise learners or teachers.' : 'I am a teacher.'} I will only add learners whose school or parents have agreed to Hatua keeping their name, class and assessment work.</span></label>
+        <button class="btn primary" type="submit">Create ${sup ? 'supervisor' : 'teacher'} account</button>
+        ${C.live ? '<p class="muted small">We will email you a link. Tap it on this phone to confirm your email — it opens your account straight away.</p>' : ''}
       </form>
       <p class="muted small"><a href="#/teacher/files">Open report files</a> saved by learners before accounts were required (no teacher account needed).</p>`;
     $$('[data-tab]').forEach((b) => b.addEventListener('click', () => {
       $$('[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
-      const sup = b.dataset.tab === 'sup';
       $('#tin').hidden = b.dataset.tab !== 'in'; $('#tup').hidden = b.dataset.tab === 'in';
-      $('#tup [name=role]').value = sup ? 'supervisor' : 'teacher';
-      $('#suphelp').hidden = !sup;
-      $('#schlab').textContent = sup ? 'School or organisation' : 'School';
-      $('#okt').textContent = (sup ? 'I supervise learners or teachers.' : 'I am a teacher.') + ' I will only add learners whose school or parents have agreed to Hatua keeping their name, class and assessment work.';
-      $('#tup button[type=submit]').textContent = sup ? 'Create supervisor account' : 'Create teacher account';
     }));
     const busy = (f, on, label) => { const b = $('button[type=submit]', f); b.disabled = on; b.textContent = label; };
     $('#tin').addEventListener('submit', async (e) => {
@@ -1199,8 +1207,9 @@
       busy(f, true, 'Signing in…');
       let r; try { r = await C.teacher.signIn(String(fd.get('email')).trim(), String(fd.get('pw'))); } catch (err) { r = { error: 'No internet connection. Connect and try again.' }; }
       busy(f, false, 'Sign in');
+      if (r.error && /Confirm your email/.test(r.error)) { checkEmail(String(fd.get('email')).trim(), mode, true); return; }
       if (r.error) { toast(r.error, true); return; }
-      teacher();
+      teacher(mode);
     });
     $('#tup').addEventListener('submit', async (e) => {
       e.preventDefault(); const f = e.target, fd = new FormData(f);
@@ -1209,16 +1218,58 @@
       let r; try { r = await C.teacher.signUp(String(fd.get('email')).trim(), String(fd.get('pw')), String(fd.get('name')).trim(), String(fd.get('school')).trim(), role); } catch (err) { r = { error: 'No internet connection. Connect and try again.' }; }
       busy(f, false, role === 'supervisor' ? 'Create supervisor account' : 'Create teacher account');
       if (r.error) { toast(r.error, true); return; }
-      if (r.confirm) { app.innerHTML = `<div class="card"><h1>Check your email</h1><p>We sent a link to <b>${esc(fd.get('email'))}</b>. Open it to confirm your account, then come back and sign in.</p><a class="btn primary" href="#/teacher" onclick="location.reload()">Back to sign in</a></div>`; return; }
+      if (r.confirm) { checkEmail(String(fd.get('email')).trim(), mode); return; }
       await trpc('hatua_teacher_upsert', { p_name: String(fd.get('name')).trim(), p_school: String(fd.get('school')).trim(), p_role: role });
-      teacher();
+      teacher(mode);
     });
     $('#forgot').addEventListener('click', async () => {
       const em = String($('#tin input[name=email]').value).trim();
       if (!em) { toast('Type your email first, then tap “Forgot your password?”.', true); return; }
       let r; try { r = await C.teacher.resetPassword(em); } catch (err) { r = { error: 'No internet connection.' }; }
-      toast(r.error || 'If that email has an account, a reset link is on its way.', !!r.error);
+      toast(r.error || 'If that email has an account, a reset link is on its way. Open it on this phone.', !!r.error);
     });
+  }
+
+  /** after sign-up (or signing in before confirming): explain the email link */
+  function checkEmail(email, mode, notYet) {
+    app.innerHTML = `<div class="card checkmail"><h1>${notYet ? 'Confirm your email first' : 'Check your email'}</h1>
+      <p>We sent a link to <b>${esc(email)}</b>. <b>Tap the link on this phone</b> — it confirms your email and opens your ${mode === 'supervisor' ? 'supervisor' : 'teacher'} account straight away.</p>
+      <ul class="ticks"><li>Can’t see it? Look in <b>Spam</b> or <b>Promotions</b>. It comes from Supabase Auth.</li><li>Already tapped it? Just sign in with your email and password.</li></ul>
+      <div class="row"><button class="btn" id="resend" type="button">Send the email again</button><a class="btn primary" href="#/${mode === 'supervisor' ? 'supervisor' : 'teacher'}">Back to sign in</a></div></div>`;
+    $('#resend').addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      let r; try { r = await C.teacher.resend(email); } catch (err) { r = { error: 'No internet connection.' }; }
+      toast(r.error || 'Sent again. It can take a minute to arrive.', !!r.error);
+      setTimeout(() => { e.target.disabled = false; }, 60000);
+    });
+  }
+
+  /** opened from a password-reset email: choose a new password */
+  function teacherPassword() {
+    setNav('teacher');
+    if (!C.teacher.session()) { toast('Your reset link has expired. Ask for a new one.', true); return teacherSignIn('teacher'); }
+    app.innerHTML = `<section class="hero small"><h1>Choose a new password</h1><p>${esc(C.teacher.session().email || '')}</p></section>
+      <form class="card form" id="npw"><label>New password <small>(at least 8 characters)</small><input name="pw" type="password" required minlength="8" autocomplete="new-password"></label>
+      <label>Type it again<input name="pw2" type="password" required minlength="8" autocomplete="new-password"></label>
+      <button class="btn primary" type="submit">Save new password</button></form>`;
+    $('#npw').addEventListener('submit', async (e) => {
+      e.preventDefault(); const fd = new FormData(e.target);
+      if (fd.get('pw') !== fd.get('pw2')) { toast('The two passwords are different.', true); return; }
+      let r; try { r = await C.teacher.updatePassword(String(fd.get('pw'))); } catch (err) { r = { error: 'No internet connection.' }; }
+      if (r.error) { toast(r.error, true); return; }
+      toast('Password changed.'); location.hash = '#/teacher';
+    });
+  }
+
+  /** tapping an email link brings the sign-in key in the address: use it, then tidy the address */
+  async function authLink() {
+    const raw = location.hash + '&' + location.search.slice(1);
+    if (!/access_token=|error_code=|error_description=/.test(raw)) return;
+    let r = null; try { r = await C.teacher.fromLink(raw); } catch (e) { r = { error: 'No internet connection. Connect, then tap the email link again.' }; }
+    const recovery = r && r.ok && r.type === 'recovery';
+    history.replaceState(null, '', location.pathname + (recovery ? '#/teacher/password' : '#/teacher'));
+    if (r && r.error) toast(r.error, true);
+    else if (r && r.ok && !recovery) toast('Email confirmed — welcome to Hatua!');
   }
 
   let TC = null; // last class opened, for the attempt review page
@@ -1530,7 +1581,7 @@
   }
 
   updateWho();
-  route();
+  authLink().then(route);
   if (LS) sync().then((changed) => { if (changed && me() && (needsPlan(me()) || location.hash === '#/' || location.hash === '' || location.hash === '#/plan')) route(); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
