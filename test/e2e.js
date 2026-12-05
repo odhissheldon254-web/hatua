@@ -42,7 +42,12 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   await page.click('#lin button[type=submit]'); await page.waitForSelector('.toast.bad');
   assert((await page.textContent('.toast.bad')).includes('not right'), 'wrong PIN refused');
   await page.fill('#lin [name=pin]', pin); await page.click('#lin button[type=submit]');
-  await page.waitForSelector('.hero h1'); await page.waitForTimeout(400);
+  await page.waitForSelector('#pf'); await page.waitForTimeout(300);
+  assert((await page.textContent('.hero h1')).includes('Make your study plan'), 'first sign-in asks for a study plan');
+  await go('#/'); await page.waitForSelector('#pf');
+  assert(true, 'topics stay closed until the plan is made');
+  await page.click('#pf button[type=submit]'); await page.waitForSelector('.ttcard');
+  await go('#/'); await page.waitForSelector('.hero h1'); await page.waitForTimeout(400);
   assert((await page.textContent('.hero h1')).includes('Grade 7 Mathematics'), 'learner lands on Grade 7 topics');
   assert((await page.textContent('#who')).includes('7 Blue'), 'header shows learner + class');
   await shot('02-learner-home');

@@ -66,13 +66,30 @@ create table if not exists public.hatua_attempts (
 );
 create index if not exists hatua_attempts_learner on public.hatua_attempts (learner_id);
 
+-- study plan (v3): class rules set by the teacher, the learner's own plan, and every practice question
+alter table public.hatua_classes add column if not exists req_practice int not null default 20 check (req_practice between 0 and 100);
+alter table public.hatua_classes add column if not exists req_assess int not null default 2 check (req_assess between 0 and 10);
+alter table public.hatua_classes add column if not exists study_days int not null default 31 check (study_days between 1 and 127); -- bit 0 = Monday … bit 6 = Sunday
+alter table public.hatua_learners add column if not exists plan jsonb;
+alter table public.hatua_learners add column if not exists plan_at timestamptz;
+create table if not exists public.hatua_practice (
+  id uuid primary key,
+  learner_id uuid not null references public.hatua_learners (id) on delete cascade,
+  day date not null,
+  topic text not null check (topic ~ '^[a-z0-9-]{1,40}$'),
+  ok boolean not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists hatua_practice_learner_day on public.hatua_practice (learner_id, day);
+
 alter table public.hatua_teachers enable row level security;
 alter table public.hatua_classes  enable row level security;
 alter table public.hatua_learners enable row level security;
 alter table public.hatua_sessions enable row level security;
 alter table public.hatua_attempts enable row level security;
+alter table public.hatua_practice enable row level security;
 revoke all on public.hatua_teachers, public.hatua_classes, public.hatua_learners,
-  public.hatua_sessions, public.hatua_attempts from anon, authenticated, public;
+  public.hatua_sessions, public.hatua_attempts, public.hatua_practice from anon, authenticated, public;
 
 -- ---------- helpers (not callable from the website) ----------
 create or replace function public.hatua_token_learner(p_token text) returns uuid
@@ -85,6 +102,12 @@ $$;
 create or replace function public.hatua_teacher_owns_class(p_class uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.hatua_classes c where c.id = p_class and c.teacher_id = auth.uid());
+$$;
+
+-- today's date in Kenya (UTC+3): the day all daily targets are counted in
+create or replace function public.hatua_today() returns date
+language sql stable security definer set search_path = public as $$
+  select (now() at time zone 'Africa/Nairobi')::date;
 $$;
 
 create or replace function public.hatua_new_pin() returns text
@@ -186,21 +209,41 @@ begin
   return json_build_object('ok', true);
 end $$;
 
--- Class overview: learners + every attempt WITHOUT sketches (kept small).
+-- Class overview: rules, learners (with study plans), every attempt WITHOUT sketches (kept small),
+-- and practice counts per learner, day and topic for the last 60 days.
 create or replace function public.hatua_class_detail(p_class uuid) returns json
 language plpgsql stable security definer set search_path = public as $$
 begin
   if not public.hatua_teacher_owns_class(p_class) then return json_build_object('error', 'denied'); end if;
   return json_build_object(
-    'class', (select json_build_object('id', c.id, 'name', c.name, 'grade', c.grade, 'code', c.code) from public.hatua_classes c where c.id = p_class),
+    'today', public.hatua_today(),
+    'class', (select json_build_object('id', c.id, 'name', c.name, 'grade', c.grade, 'code', c.code,
+        'rules', json_build_object('practice', c.req_practice, 'assess', c.req_assess, 'days', c.study_days)) from public.hatua_classes c where c.id = p_class),
     'learners', coalesce((select json_agg(json_build_object('id', l.id, 'name', l.display_name, 'username', l.username,
-        'locked', l.locked_until is not null and l.locked_until > now()) order by l.display_name)
+        'locked', l.locked_until is not null and l.locked_until > now(), 'plan', l.plan,
+        'plan_at', (extract(epoch from l.plan_at) * 1000)::bigint) order by l.display_name)
       from public.hatua_learners l where l.class_id = p_class), '[]'::json),
     'attempts', coalesce((select json_agg(json_build_object('id', a.id, 'learner', a.learner_id, 'akey', a.akey, 'kind', a.kind,
         'title', a.title, 'no', a.attempt_no, 'score', a.score, 'max', a.max, 'marks', a.marks,
         'at', (extract(epoch from a.created_at) * 1000)::bigint,
         'items', (select coalesce(jsonb_agg(e - 'sketch'), '[]'::jsonb) from jsonb_array_elements(a.items) e)) order by a.created_at)
-      from public.hatua_attempts a join public.hatua_learners l on l.id = a.learner_id where l.class_id = p_class), '[]'::json));
+      from public.hatua_attempts a join public.hatua_learners l on l.id = a.learner_id where l.class_id = p_class), '[]'::json),
+    'practice', coalesce((select json_agg(json_build_object('l', x.learner_id, 'd', x.day, 't', x.topic, 'n', x.n, 'c', x.c))
+      from (select p.learner_id, p.day, p.topic, count(*) as n, count(*) filter (where p.ok) as c
+            from public.hatua_practice p join public.hatua_learners l on l.id = p.learner_id
+            where l.class_id = p_class and p.day > public.hatua_today() - 60
+            group by p.learner_id, p.day, p.topic) x), '[]'::json));
+end $$;
+
+-- The teacher's daily rules for a class: practice questions and assessments per study day, and which days are study days.
+create or replace function public.hatua_set_class_rules(p_class uuid, p_practice int, p_assess int, p_days int) returns json
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.hatua_teacher_owns_class(p_class) then return json_build_object('error', 'denied'); end if;
+  if p_practice is null or p_assess is null or p_days is null or p_practice not between 0 and 100
+     or p_assess not between 0 and 10 or p_days not between 1 and 127 then return json_build_object('error', 'rules'); end if;
+  update public.hatua_classes set req_practice = p_practice, req_assess = p_assess, study_days = p_days where id = p_class;
+  return json_build_object('ok', true);
 end $$;
 
 -- One attempt in full (with sketches), for reviewing.
@@ -265,10 +308,65 @@ language plpgsql stable security definer set search_path = public as $$
 declare v_l uuid := public.hatua_token_learner(p_token);
 begin
   if v_l is null then return json_build_object('error', 'session'); end if;
-  return json_build_object('attempts', coalesce((select json_agg(json_build_object('id', a.id, 'akey', a.akey, 'kind', a.kind,
+  return json_build_object(
+    'today', public.hatua_today(),
+    'plan', (select l.plan from public.hatua_learners l where l.id = v_l),
+    'rules', (select json_build_object('practice', c.req_practice, 'assess', c.req_assess, 'days', c.study_days)
+      from public.hatua_learners l join public.hatua_classes c on c.id = l.class_id where l.id = v_l),
+    'practice', coalesce((select json_agg(json_build_object('d', x.day, 'n', x.n, 'c', x.c) order by x.day)
+      from (select day, count(*) as n, count(*) filter (where ok) as c from public.hatua_practice
+            where learner_id = v_l and day > public.hatua_today() - 200 group by day) x), '[]'::json),
+    'ptopics', coalesce((select json_agg(json_build_object('t', x.topic, 'n', x.n, 'c', x.c))
+      from (select topic, count(*) as n, count(*) filter (where ok) as c from public.hatua_practice
+            where learner_id = v_l group by topic) x), '[]'::json),
+    'attempts', coalesce((select json_agg(json_build_object('id', a.id, 'akey', a.akey, 'kind', a.kind,
       'title', a.title, 'no', a.attempt_no, 'marks', a.marks, 'at', (extract(epoch from a.created_at) * 1000)::bigint,
       'items', a.items) order by a.created_at)
     from public.hatua_attempts a where a.learner_id = v_l), '[]'::json));
+end $$;
+
+-- The learner's study plan (hours + weak subjects). The first day that counts is fixed by the
+-- server the first time and never moves, so re-saving a plan cannot wipe out missed days.
+create or replace function public.hatua_save_plan(p_token text, p_plan jsonb) returns json
+language plpgsql security definer set search_path = public as $$
+declare v_l uuid := public.hatua_token_learner(p_token); v_old jsonb; v_start date; v_today date := public.hatua_today();
+begin
+  if v_l is null then return json_build_object('error', 'session'); end if;
+  if p_plan is null or jsonb_typeof(p_plan) <> 'object' or octet_length(p_plan::text) > 2000
+     or (p_plan - 'am' - 'pm' - 'weak' - 'start') <> '{}'::jsonb
+     or jsonb_typeof(coalesce(p_plan->'weak', '[]'::jsonb)) <> 'array' or jsonb_array_length(coalesce(p_plan->'weak', '[]'::jsonb)) > 4
+     or coalesce(jsonb_typeof(p_plan->'am'), 'null') not in ('array', 'null')
+     or coalesce(jsonb_typeof(p_plan->'pm'), 'null') not in ('array', 'null') then
+    return json_build_object('error', 'plan');
+  end if;
+  select plan into v_old from public.hatua_learners where id = v_l for update;
+  if v_old is not null and coalesce(v_old->>'start', '') ~ '^\d{4}-\d{2}-\d{2}$' then v_start := (v_old->>'start')::date;
+  elsif p_plan->>'start' in (v_today::text, (v_today + 1)::text) then v_start := (p_plan->>'start')::date;
+  else v_start := v_today; end if;
+  update public.hatua_learners set plan = jsonb_set(p_plan, '{start}', to_jsonb(v_start::text)), plan_at = now() where id = v_l;
+  return json_build_object('plan', (select plan from public.hatua_learners where id = v_l));
+end $$;
+
+-- Practice questions answered (first try of each). Sending the same id again counts once.
+-- The day is decided here (Kenya time); work done offline may count for yesterday, never earlier.
+create or replace function public.hatua_log_practice(p_token text, p_items jsonb) returns json
+language plpgsql security definer set search_path = public as $$
+declare v_l uuid := public.hatua_token_learner(p_token); v_today date := public.hatua_today(); e jsonb; v_day date; v_n int := 0; v_have int;
+begin
+  if v_l is null then return json_build_object('error', 'session'); end if;
+  if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) > 200 then return json_build_object('error', 'items'); end if;
+  perform 1 from public.hatua_learners where id = v_l for update;
+  for e in select * from jsonb_array_elements(p_items) loop
+    if jsonb_typeof(e) <> 'object' or coalesce(e->>'id', '') !~ '^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$'
+       or coalesce(e->>'t', '') !~ '^[a-z0-9-]{1,40}$' then continue; end if;
+    v_day := case when e->>'d' in (v_today::text, (v_today - 1)::text) then (e->>'d')::date else v_today end;
+    select count(*) into v_have from public.hatua_practice where learner_id = v_l and day = v_day;
+    if v_have >= 300 then continue; end if; -- a day's practice is capped
+    insert into public.hatua_practice (id, learner_id, day, topic, ok)
+    values ((e->>'id')::uuid, v_l, v_day, e->>'t', coalesce(e->'ok' = 'true'::jsonb, false)) on conflict (id) do nothing;
+    if found then v_n := v_n + 1; end if;
+  end loop;
+  return json_build_object('saved', v_n);
 end $$;
 
 -- Saves one finished attempt. The attempt number is decided here, never by
@@ -298,14 +396,18 @@ begin
 end $$;
 
 -- ---------- who may call what ----------
-revoke all on function public.hatua_token_learner(text), public.hatua_teacher_owns_class(uuid), public.hatua_new_pin() from public, anon, authenticated;
+revoke all on function public.hatua_token_learner(text), public.hatua_teacher_owns_class(uuid), public.hatua_new_pin(), public.hatua_today() from public, anon, authenticated;
 revoke all on function public.hatua_teacher_upsert(text, text), public.hatua_teacher_home(), public.hatua_create_class(text, int),
   public.hatua_delete_class(uuid), public.hatua_add_learner(uuid, text), public.hatua_reset_pin(uuid), public.hatua_delete_learner(uuid),
-  public.hatua_class_detail(uuid), public.hatua_attempt_full(uuid), public.hatua_set_marks(uuid, jsonb) from public, anon;
+  public.hatua_class_detail(uuid), public.hatua_attempt_full(uuid), public.hatua_set_marks(uuid, jsonb),
+  public.hatua_set_class_rules(uuid, int, int, int) from public, anon;
 grant execute on function public.hatua_teacher_upsert(text, text), public.hatua_teacher_home(), public.hatua_create_class(text, int),
   public.hatua_delete_class(uuid), public.hatua_add_learner(uuid, text), public.hatua_reset_pin(uuid), public.hatua_delete_learner(uuid),
-  public.hatua_class_detail(uuid), public.hatua_attempt_full(uuid), public.hatua_set_marks(uuid, jsonb) to authenticated;
+  public.hatua_class_detail(uuid), public.hatua_attempt_full(uuid), public.hatua_set_marks(uuid, jsonb),
+  public.hatua_set_class_rules(uuid, int, int, int) to authenticated;
 revoke all on function public.hatua_learner_login(text, text, text), public.hatua_learner_logout(text), public.hatua_my_attempts(text),
-  public.hatua_submit_attempt(text, uuid, text, text, text, jsonb, int, int) from public;
+  public.hatua_submit_attempt(text, uuid, text, text, text, jsonb, int, int),
+  public.hatua_save_plan(text, jsonb), public.hatua_log_practice(text, jsonb) from public;
 grant execute on function public.hatua_learner_login(text, text, text), public.hatua_learner_logout(text), public.hatua_my_attempts(text),
-  public.hatua_submit_attempt(text, uuid, text, text, text, jsonb, int, int) to anon, authenticated;
+  public.hatua_submit_attempt(text, uuid, text, text, text, jsonb, int, int),
+  public.hatua_save_plan(text, jsonb), public.hatua_log_practice(text, jsonb) to anon, authenticated;

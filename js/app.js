@@ -3,7 +3,7 @@
   'use strict';
   const H = window.H;
   const app = document.getElementById('app');
-  const APPV = 2;
+  const APPV = 3;
   const QPER = 8; // questions per topic assessment
 
   /* ---------------- helpers ---------------- */
@@ -45,6 +45,10 @@
     DB.practice = DB.practice || {};
     DB.marks = DB.marks || {};
     DB.drafts = DB.drafts || {};
+    DB.plog = DB.plog || {};   // practice not yet sent to the server (account learners)
+    DB.pday = DB.pday || {};   // practice per day (learners without an account)
+    DB.srv = DB.srv || {};     // last copy from the server: plan, class rules, practice per day
+    DB.picks = DB.picks || {}; // today's topic for each timetable slot
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(DB)); return true; }
@@ -85,7 +89,23 @@
     syncing = (async () => {
       const p = ensureAcctProfile();
       const mine = (DB.attempts[p.id] = DB.attempts[p.id] || []);
+      const sv = srvOf(p);
       try {
+        if (p.pendingPlan) {
+          const r = await C.rpc('hatua_save_plan', { p_token: LS.token, p_plan: p.pendingPlan });
+          if (r && r.error === 'session') { sessionLost(); return false; }
+          if (r && r.plan) { sv.plan = r.plan; delete p.pendingPlan; } else if (r && r.error === 'plan') delete p.pendingPlan;
+        }
+        const log = (DB.plog[p.id] = DB.plog[p.id] || []);
+        while (log.length) {
+          const batch = log.slice(0, 200);
+          const r = await C.rpc('hatua_log_practice', { p_token: LS.token, p_items: batch });
+          if (r && r.error === 'session') { sessionLost(); return false; }
+          if (!r || r.error) break;
+          sv.practice = sv.practice || []; // count them in until the server's own totals arrive
+          batch.forEach((e) => { let x = sv.practice.find((y) => y.d === e.d); if (!x) sv.practice.push((x = { d: e.d, n: 0, c: 0 })); x.n++; if (e.ok) x.c++; });
+          log.splice(0, batch.length); save();
+        }
         for (const a of mine.filter((x) => !x.sent && !x.rejected)) {
           const r = await C.rpc('hatua_submit_attempt', { p_token: LS.token, p_id: a.id, p_akey: a.topicId, p_kind: a.kind, p_title: a.title, p_items: a.items, p_score: a.score, p_max: a.max });
           if (r && r.no) { a.no = r.no; a.sent = true; }
@@ -95,6 +115,12 @@
         const r = await C.rpc('hatua_my_attempts', { p_token: LS.token });
         if (r && r.error === 'session') { sessionLost(); return false; }
         if (!r || !Array.isArray(r.attempts)) return false;
+        Object.assign(sv, { rules: r.rules || sv.rules, practice: Array.isArray(r.practice) ? r.practice : sv.practice || [], fetched: Date.now() });
+        if (!p.pendingPlan && 'plan' in r) sv.plan = r.plan || null;
+        if (Array.isArray(r.ptopics)) {
+          const pr = (DB.practice[p.id] = DB.practice[p.id] || {});
+          r.ptopics.forEach((x) => { const cur = pr[x.t]; if (!cur || cur.tried < x.n) pr[x.t] = { tried: x.n, correct: x.c }; });
+        }
         for (const s of r.attempts) {
           let a = mine.find((x) => x.id === s.id);
           if (!a) {
@@ -118,6 +144,45 @@
   }
   const unsent = (pid) => (DB.attempts[pid] || []).filter((a) => !a.sent && !a.rejected).length;
   window.addEventListener('online', () => sync());
+  let syncT = null;
+  const syncSoon = () => { clearTimeout(syncT); syncT = setTimeout(() => sync(), 4000); };
+
+  /* ---------------- study plan data ---------------- */
+  const PL = H.plan;
+  const srvOf = (p) => (DB.srv[p.id] = DB.srv[p.id] || {});
+  /** the same learner gets the same timetable on every phone and on the teacher's page */
+  const ttSeed = (p) => (p.acct ? p.id.replace(/^acct-/, '') : p.id);
+  function planOf(p) {
+    if (!p) return null;
+    if (p.acct) return p.pendingPlan || (DB.srv[p.id] && DB.srv[p.id].plan) || null;
+    return p.plan || null;
+  }
+  /** an account learner whose plan is known to be missing must make one first */
+  const needsPlan = (p) => !!(p && p.acct && DB.srv[p.id] && DB.srv[p.id].fetched && !planOf(p));
+  function rulesOf(p) { const s = p && p.acct && DB.srv[p.id]; return Object.assign({}, PL.DEFAULT_RULES, (s && s.rules) || {}); }
+  function dayCounts(p) {
+    const out = {};
+    const add = (d, k, v) => { const o = (out[d] = out[d] || { p: 0, a: 0 }); o[k] += v; };
+    if (p.acct) {
+      const s = DB.srv[p.id];
+      if (s && Array.isArray(s.practice)) s.practice.forEach((x) => add(x.d, 'p', x.n));
+      (DB.plog[p.id] || []).forEach((x) => add(x.d, 'p', 1));
+    } else Object.keys(DB.pday[p.id] || {}).forEach((d) => add(d, 'p', DB.pday[p.id][d].n));
+    (DB.attempts[p.id] || []).filter((a) => !a.rejected).forEach((a) => add(PL.dayKey(a.at), 'a', 1));
+    return out;
+  }
+  function ledgerOf(p) {
+    const plan = planOf(p);
+    return plan ? PL.ledger({ rules: rulesOf(p), start: plan.start, today: PL.dayKey(Date.now()), counts: dayCounts(p) }) : null;
+  }
+  /** one practice question answered (first try): counts toward today's target */
+  function logPractice(p, tid, ok) {
+    const d = PL.dayKey(Date.now());
+    const pd = (DB.pday[p.id] = DB.pday[p.id] || {});
+    const x = (pd[d] = pd[d] || { n: 0, c: 0 }); x.n++; if (ok) x.c++;
+    if (p.acct) { (DB.plog[p.id] = DB.plog[p.id] || []).push({ id: H.uuid(), t: tid, ok: !!ok, d }); syncSoon(); }
+    save();
+  }
 
   /* ---------------- question factory ---------------- */
   function makeQ(topicId, genIndex, seed) {
@@ -227,10 +292,13 @@
     [/^#\/test\/(7|8)(?:\/([a-z]+))?$/, termTest],
     [/^#\/r\/([\w-]+)$/, result],
     [/^#\/progress$/, progress],
+    [/^#\/plan$/, planPage],
+    [/^#\/plan\/edit$/, planEdit],
     [/^#\/teacher$/, teacher],
     [/^#\/teacher\/c\/([\w-]+)$/, teacherClass],
     [/^#\/teacher\/a\/([\w-]+)\/([\w-]+)$/, teacherAttempt],
     [/^#\/teacher\/files$/, teacherFiles],
+    [/^#\/teacher\/l\/([\w-]+)\/([\w-]+)$/, teacherLearner],
     [/^#\/help$/, help],
     [/^#\/about$/, about],
   ];
@@ -242,11 +310,13 @@
     for (const [re, fn] of routes) {
       const m = re.exec(h);
       if (m) {
-        const open = [learners, teacher, teacherClass, teacherAttempt, teacherFiles, help, about];
+        const open = [learners, teacher, teacherClass, teacherAttempt, teacherFiles, teacherLearner, help, about];
         if (!me() && open.indexOf(fn) < 0) { learners(); updateWho(); return; }
+        let f = fn, args = m.slice(1);
+        if (open.indexOf(fn) < 0 && fn !== planEdit && needsPlan(me())) { history.replaceState(null, '', '#/plan/edit'); f = planEdit; args = []; }
         leaveGuard = null;
         routeSeq++;
-        fn(...m.slice(1));
+        f(...args);
         app.focus({ preventScroll: true });
         window.scrollTo(0, 0);
         updateWho();
@@ -295,12 +365,12 @@
     const lo = $('#lout'); if (lo) lo.addEventListener('click', async () => {
       const pid = acctId(LS.learner.id);
       await sync();
-      const left = unsent(pid);
+      const left = unsent(pid) + ((DB.plog[pid] || []).length ? 1 : 0);
       const ok = await confirmBox(left ? `${left} assessment${left > 1 ? 's have' : ' has'} not been sent to your teacher. If you sign out now ${left > 1 ? 'they' : 'it'} will be lost. Sign out anyway?` : 'Sign out? Your work is saved for your teacher. Sign in again any time.', 'Sign out');
       if (!ok) return;
       C.rpc('hatua_learner_logout', { p_token: LS.token }).catch(() => {});
       // shared phones: remove this learner's copy from the device
-      delete DB.attempts[pid]; delete DB.practice[pid];
+      delete DB.attempts[pid]; delete DB.practice[pid]; delete DB.srv[pid]; delete DB.plog[pid]; delete DB.picks[pid]; delete DB.pday[pid];
       Object.keys(DB.drafts).forEach((k) => { if (k.indexOf(pid + ':') === 0) delete DB.drafts[k]; });
       DB.profiles = DB.profiles.filter((p) => p.id !== pid);
       if (DB.current === pid) DB.current = null;
@@ -362,6 +432,7 @@
           <a class="btn" href="#/test/${g}${sj === 'maths' ? '' : '/' + sj}">Grade ${g} ${esc(S.short)} mixed test</a>
         </div>
       </section>
+      ${todayCard(p)}
       ${strands.map((s) => `<section class="strand"><h2>${esc(s)}</h2><div class="grid topics">${topics.filter((t) => t.strand === s).map((t) => {
         const st = topicStats(p.id, t.id);
         return `<a class="card topic" href="#/t/${t.id}"><span class="sub">${t.sub}</span><b>${esc(t.title)}</b>
@@ -428,7 +499,7 @@
         tries++;
         const st = (DB.practice[p.id] = DB.practice[p.id] || {});
         const s = (st[t.id] = st[t.id] || { tried: 0, correct: 0 });
-        if (tries === 1) { s.tried++; if (r.ok) s.correct++; save(); }
+        if (tries === 1) { s.tried++; if (r.ok) s.correct++; logPractice(p, t.id, r.ok); }
         streak = r.ok ? streak + 1 : 0;
         $('#fb').innerHTML = `
           <div class="note ${r.ok ? 'good' : 'bad'}"><b>${r.ok ? 'Correct! ' + (tries > 1 ? '(on try ' + tries + ')' : '') : 'Not quite.'}</b> ${esc(r.msg)}</div>
@@ -715,6 +786,236 @@
     }));
   }
 
+  /* ---------------- study plan pages ---------------- */
+  const inHatua = (grade, sj) => H.TOPICS.some((t) => t.grade === grade && t.subject === sj);
+  const ST = { met: ['g', 'Done'], part: ['y', 'Part done'], missed: ['r', 'Missed'], rest: ['n', 'Rest day'], extra: ['b', 'Extra work on a rest day'], today: ['t', 'Today'], before: ['n0', 'Before the plan started'] };
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  const daysText = (mask) => (mask === 31 ? 'Monday to Friday' : mask === 63 ? 'Monday to Saturday' : mask === 127 ? 'every day' : PL.studyDays(mask).map((d) => PL.DAYS3[d]).join(', '));
+  const hoursText = (plan) => [plan.am && 'Morning ' + PL.hhmm(plan.am[0]) + '–' + PL.hhmm(plan.am[1]), plan.pm && 'Afternoon ' + PL.hhmm(plan.pm[0]) + '–' + PL.hhmm(plan.pm[1])].filter(Boolean).join(' · ');
+
+  /** topics of a subject, the ones to work on first at the top: weak marks (below 60%), then not yet tested (in syllabus order), then the rest */
+  function topicQueue(p, sj) {
+    const info = H.TOPICS.filter((t) => t.grade === p.grade && t.subject === sj).map((t, i) => { const s = attemptSummary(p.id, t.id); return { t, i, n: s.n, avg: s.avg }; });
+    const grp = (x) => (x.n && x.avg < 60 ? 0 : !x.n ? 1 : 2);
+    return info.sort((a, b) => grp(a) - grp(b) || (grp(a) === 1 ? a.i - b.i : a.avg - b.avg || a.i - b.i)).map((x) => x.t);
+  }
+  /** today's topic for every slot; chosen once per day so a slot does not change after a test */
+  function dayPicks(p, plan, tt, day) {
+    const d = tt.days.find((x) => x.dow === PL.dow(day));
+    if (!d) return null;
+    const key = day + '|' + JSON.stringify(d.cells);
+    const st = DB.picks[p.id];
+    if (st && st.key === key) return st.cells;
+    const used = new Set(), cells = d.cells.map(() => null);
+    d.cells.forEach((sj, i) => {
+      if (!sj || !inHatua(p.grade, sj)) return;
+      const t = topicQueue(p, sj).find((x) => !used.has(x.id));
+      if (t) { used.add(t.id); cells[i] = t.id; }
+    });
+    const weakIn = (plan.weak || []).filter((w) => inHatua(p.grade, w));
+    tt.slots.forEach((s, i) => {
+      if (s.type !== 'pa') return;
+      // assess a Hatua topic learnt earlier in this session; otherwise the weakest topic of a weak subject (or Maths)
+      const learnt = tt.slots.map((x, k) => (x.session === s.session && k < i ? cells[k] : null)).filter(Boolean);
+      const fresh1 = learnt.find((id) => attemptSummary(p.id, id).left > 0);
+      const fb = topicQueue(p, weakIn[0] || 'maths').find((t) => attemptSummary(p.id, t.id).left > 0 && !cells.includes(t.id));
+      cells[i] = fresh1 || (fb && fb.id) || null;
+    });
+    DB.picks[p.id] = { key, cells }; save();
+    return cells;
+  }
+  function slotHtml(p, s, sj, tid) {
+    const t = tid && topicById(tid);
+    if (s.type === 'pa') return `<b>Practice &amp; assessment</b>${t ? `<span class="row nomargin"><a class="btn small primary" href="#/t/${t.id}/assess">Assessment: ${esc(t.sub + ' ' + t.title)}</a><a class="btn small" href="#/t/${t.id}/practice">Practise</a></span>` : ''}`;
+    const S = PL.subject(sj);
+    if (t) return `<b>${esc(S.name)}</b><span class="row nomargin"><a class="btn small primary" href="#/t/${t.id}">${esc(t.sub + ' ' + t.title)}</a></span>`;
+    return `<b>${esc(S.name)}</b><span class="muted small">Study from your book and notes${inHatua(p.grade, sj) ? '' : ' — not on Hatua yet'}.</span>`;
+  }
+  const progBar = (label, done, due) => `<div class="prog ${due && done >= due ? 'done' : ''}"><div class="row between nomargin"><span>${label}</span><b>${done} / ${due}</b></div><span class="bar"><i style="width:${due ? Math.min(100, pct(done, due)) : 100}%"></i></span></div>`;
+
+  function todayCard(p, opts = {}) {
+    const plan = planOf(p);
+    if (!plan) return p.acct ? '' : `<div class="card today"><h2>Make a study plan</h2><p>Key in the hours you will study and your weak subjects. Hatua makes your timetable and gives you daily practice and assessment targets.</p><a class="btn primary" href="#/plan/edit">Make my study plan</a></div>`;
+    const rules = rulesOf(p), now = Date.now(), day = PL.dayKey(now);
+    const L = ledgerOf(p), t = L.today;
+    const tt = PL.timetable(plan, rules.days, ttSeed(p));
+    const study = !!(rules.days & (1 << PL.dow(day)));
+    let notes = '', slot = '';
+    if (t.status === 'before') notes = `<p class="note">Your plan starts on <b>${PL.fmtDay(plan.start)}</b>. You can start now — today’s work is extra.</p>`;
+    else if (t.carryP || t.carryA) {
+      const prev = L.rows.slice(0, -1).reverse().find((r) => r.status === 'missed' || r.status === 'part');
+      notes = `<p class="note bad">${prev ? `You did not finish the work for <b>${PL.fmtDay(prev.day)}</b>. ` : ''}${[t.carryP && plural(t.carryP, 'practice question'), t.carryA && plural(t.carryA, 'assessment')].filter(Boolean).join(' and ')} ${t.carryP + t.carryA === 1 ? 'was' : 'were'} added to ${study ? 'today' : 'what you owe'}.</p>`;
+    }
+    if (!study && t.status !== 'before') notes += `<p class="note">Today is a rest day.${t.dueP || t.dueA ? ' Work you do today pays off what you owe.' : ''}</p>`;
+    if (study && (t.status === 'today' || t.status === 'before')) {
+      const picks = dayPicks(p, plan, tt, day), dd = tt.days.find((x) => x.dow === PL.dow(day));
+      const m = PL.minuteNow(now), i = tt.slots.findIndex((s) => m < s.e);
+      if (i < 0) slot = `<p class="muted">Study time is over for today.${t.leftP || t.leftA ? ' You can still finish today’s work now — practice and assessments done after study time count too.' : ''}</p>`;
+      else { const s = tt.slots[i]; slot = `<div class="slotnow"><span class="when">${m >= s.s ? 'Now' : 'Next'} · ${PL.hhmm(s.s)}–${PL.hhmm(s.e)}</span>${slotHtml(p, s, dd.cells[i], picks[i])}</div>`; }
+    }
+    const done = t.status === 'today' && (t.dueP || t.dueA) && !t.leftP && !t.leftA;
+    return `<section class="card today">
+      <div class="row between nomargin"><h2>Today · ${PL.fmtDay(day)}</h2>${L.streak ? `<span class="pill g">🔥 ${plural(L.streak, 'day')} in a row</span>` : ''}</div>
+      ${notes}
+      ${t.dueP || t.dueA ? `<div class="grid progs">${progBar('Practice questions', t.doneP, t.dueP)}${progBar('Assessments', t.doneA, t.dueA)}</div>` : ''}
+      ${done ? `<p class="note good"><b>✓ Today’s work is done.</b> Well done! Extra practice still helps.</p>` : ''}
+      ${slot}
+      ${opts.full ? '' : `<div class="row nomargin"><a class="linkbtn" href="#/plan">My timetable and progress →</a></div>`}
+    </section>`;
+  }
+
+  function timetableHtml(grade, plan, rules, seed, day, picks) {
+    const tt = PL.timetable(plan, rules.days, seed);
+    const td = day ? PL.dow(day) : -1;
+    const m = day === PL.dayKey(Date.now()) ? PL.minuteNow(Date.now()) : -1;
+    let rows = '';
+    tt.slots.forEach((s, i) => {
+      if (i && s.session === 'pm' && tt.slots[i - 1].session === 'am') rows += `<tr class="lunch"><th>${PL.hhmm(tt.slots[i - 1].e)}</th><td colspan="${tt.days.length}">Lunch break</td></tr>`;
+      rows += `<tr class="${s.type}"><th>${PL.hhmm(s.s)}<small>${PL.hhmm(s.e)}</small></th>${tt.days.map((d) => {
+        const sj = d.cells[i], isT = d.dow === td, now = isT && m >= s.s && m < s.e;
+        const tp = isT && picks && picks[i] ? topicById(picks[i]) : null;
+        const label = s.type === 'pa' ? 'Practice &amp; assessment' : esc(PL.subject(sj).short);
+        const weak = sj && (plan.weak || []).indexOf(sj) >= 0;
+        return `<td class="${isT ? 'tday' : ''} ${now ? 'now' : ''} ${weak ? 'weak' : ''} ${sj && !inHatua(grade, sj) ? 'book' : ''}">${label}${tp ? `<a href="#/t/${tp.id}${s.type === 'pa' ? '/assess' : ''}">${esc(tp.sub)}</a>` : ''}</td>`;
+      }).join('')}</tr>`;
+    });
+    return `<div class="ttwrap"><table class="tt"><thead><tr><th></th>${tt.days.map((d) => `<th class="${d.dow === td ? 'tday' : ''}">${PL.DAYS3[d.dow]}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="legend small"><span class="k weak"></span> weak subject (extra lessons) <span class="k book"></span> study from your book — not on Hatua yet</p>`;
+  }
+  function calendarHtml(L, today) {
+    const map = {}; (L ? L.rows : []).forEach((r) => { map[r.day] = r; });
+    const start = PL.addDays(today, -PL.dow(today) - 21);
+    let cells = '';
+    for (let k = 0; k < 28; k++) {
+      const d = PL.addDays(start, k), r = map[d];
+      const cls = d > today ? 'fut' : r ? ST[r.status][0] : 'n0';
+      const tip = r ? `${PL.fmtDay(d)}: ${ST[r.status][1]} · practice ${r.doneP}/${r.dueP} · assessments ${r.doneA}/${r.dueA}` : PL.fmtDay(d);
+      cells += `<span class="cd ${cls}" title="${esc(tip)}"><b>${Number(d.slice(8))}</b>${r && (r.doneP || r.doneA) ? `<small>${r.doneP}·${r.doneA}</small>` : ''}</span>`;
+    }
+    return `<div class="cal">${PL.DAYS3.map((x) => `<span class="ch">${x}</span>`).join('')}${cells}</div>
+      <p class="legend small"><span class="k g"></span> done <span class="k y"></span> part done <span class="k r"></span> missed <span class="k b"></span> extra on a rest day <span class="k n"></span> rest day · small numbers: practice · assessments</p>`;
+  }
+  function stripHtml(L, today, n = 14) {
+    const map = {}; (L ? L.rows : []).forEach((r) => { map[r.day] = r; });
+    let out = '';
+    for (let k = n - 1; k >= 0; k--) {
+      const d = PL.addDays(today, -k), r = map[d];
+      out += `<i class="sq ${r ? ST[r.status][0] : 'n0'}" title="${esc(PL.fmtDay(d) + (r ? ': ' + ST[r.status][1] + ` · practice ${r.doneP}/${r.dueP} · assessments ${r.doneA}/${r.dueA}` : ''))}"></i>`;
+    }
+    return `<span class="strip">${out}</span>`;
+  }
+  /** weekly assessment average for one subject, last 6 weeks (Monday to Sunday) */
+  function subjectWeeks(p, sj) {
+    const ids = new Set(H.TOPICS.filter((t) => t.grade === p.grade && t.subject === sj).map((t) => t.id).concat([testKey(p.grade, sj)]));
+    const at = (DB.attempts[p.id] || []).filter((a) => !a.rejected && ids.has(a.topicId));
+    const today = PL.dayKey(Date.now()), mon = PL.addDays(today, -PL.dow(today));
+    const weeks = [];
+    for (let k = 5; k >= 0; k--) {
+      const a = PL.addDays(mon, -7 * k), b = PL.addDays(a, 6);
+      const ps = at.filter((x) => { const d = PL.dayKey(x.at); return d >= a && d <= b; }).map((x) => { const s = rescore(x); return pct(s.score, s.max); });
+      weeks.push({ a, n: ps.length, avg: ps.length ? Math.round(ps.reduce((s, x) => s + x, 0) / ps.length) : null });
+    }
+    return { weeks, total: at.length };
+  }
+  function weakHtml(p, plan, rules) {
+    const weak = plan.weak || [];
+    if (!weak.length) return `<div class="card"><h2>Weak subjects</h2><p class="muted">You have not chosen any weak subjects. <a href="#/plan/edit">Change my plan</a> to add some — they get extra lessons.</p></div>`;
+    const tt = PL.timetable(plan, rules.days, ttSeed(p));
+    const others = PL.SUBJECTS.filter((s) => weak.indexOf(s.id) < 0).map((s) => tt.quotas[s.id]);
+    const typical = others.length ? Math.round(others.reduce((a, b) => a + b, 0) / others.length) : 0;
+    return `<div class="card"><h2>How my weak subjects are improving</h2>${weak.map((w) => {
+      const S = PL.subject(w), n = tt.quotas[w];
+      const lessons = `<p class="muted small">${plural(n, 'lesson')} a week on your timetable${typical ? ` (other subjects get about ${typical})` : ''}.</p>`;
+      if (!inHatua(p.grade, w)) return `<div class="weaksub"><h3>${esc(S.name)}</h3>${lessons}<p>Hatua does not have ${esc(S.name)} for Grade ${p.grade} yet, so study it from your book and notes. Its progress will show here once it is added.</p></div>`;
+      const { weeks, total } = subjectWeeks(p, w);
+      const seen = weeks.filter((x) => x.avg != null);
+      const last = seen[seen.length - 1], prev = seen[seen.length - 2];
+      const trend = !total ? `No ${esc(S.short)} assessments yet. Take one in your next practice &amp; assessment slot to see your starting point.`
+        : prev ? `Latest week: <b>${last.avg}%</b>, the week before: <b>${prev.avg}%</b> ${last.avg > prev.avg ? '<span class="g">▲ improving</span>' : last.avg < prev.avg ? '<span class="r">▼ dropped — keep practising</span>' : '— steady'}.`
+        : `Starting point: <b>${last.avg}%</b>. Keep going and your weekly average will show here.`;
+      const focus = topicQueue(p, w).slice(0, 3);
+      return `<div class="weaksub"><h3>${esc(S.name)}</h3>${lessons}
+        <div class="wkbars" role="img" aria-label="${esc(S.name)} weekly assessment averages">${weeks.map((x) => `<div><span class="bwrap"><i style="height:${x.avg || 0}%"></i></span><b>${x.avg == null ? '–' : x.avg + '%'}</b><small>${esc(PL.fmtDay(x.a).slice(4))}</small></div>`).join('')}</div>
+        <p>${trend}</p>
+        <p class="small"><b>Work on next:</b> ${focus.map((t) => { const s = attemptSummary(p.id, t.id); return `<a href="#/t/${t.id}">${esc(t.sub + ' ' + t.title)}</a>${s.n ? ` <span class="muted">(${s.avg}%)</span>` : ' <span class="muted">(not tested)</span>'}`; }).join(' · ')}</p></div>`;
+    }).join('')}</div>`;
+  }
+
+  function planPage() {
+    setNav('plan');
+    const p = me(), plan = planOf(p);
+    if (!plan) return planEdit();
+    const rules = rulesOf(p), day = PL.dayKey(Date.now());
+    const study = !!(rules.days & (1 << PL.dow(day)));
+    const picks = study ? dayPicks(p, plan, PL.timetable(plan, rules.days, ttSeed(p)), day) : null;
+    app.innerHTML = `
+      <section class="hero small"><h1>My study plan</h1><p>${esc(hoursText(plan))}<br>Study days: <b>${daysText(rules.days)}</b>${p.acct ? ' (set by your teacher)' : ''} · every study day: <b>${plural(rules.practice, 'practice question')}</b> and <b>${plural(rules.assess, 'assessment')}</b></p></section>
+      ${todayCard(p, { full: true })}
+      <div class="card ttcard"><div class="row between nomargin"><h2>My timetable</h2><div class="row nomargin noprint"><button class="btn small" id="prtt" type="button">Print</button><a class="btn small" href="#/plan/edit">Change my plan</a></div></div>
+        ${timetableHtml(p.grade, plan, rules, ttSeed(p), day, picks)}
+        <p class="muted small">Lessons are 40 minutes with a 10-minute break. The last slot of each session is for practice and an assessment on what you learnt. Today’s Hatua topics are linked — the topics you are weakest in come first.</p></div>
+      ${weakHtml(p, plan, rules)}
+      <div class="card"><h2>My last 4 weeks</h2>${calendarHtml(ledgerOf(p), day)}
+        <p class="muted small">If you miss work on a study day, it is added to your next study day (up to two days’ worth).${p.acct ? ' Your teacher sees this calendar.' : ''}</p></div>`;
+    $('#prtt').addEventListener('click', () => { document.body.classList.add('printtt'); window.print(); setTimeout(() => document.body.classList.remove('printtt'), 500); });
+  }
+
+  function planEdit() {
+    setNav('plan');
+    const p = me(), old = planOf(p);
+    const pl = old || { am: [510, 720], pm: [870, 1020], weak: [] };
+    const opts = (a, b, sel) => { let o = ''; for (let x = a; x <= b; x += 10) o += `<option value="${x}" ${x === sel ? 'selected' : ''}>${PL.hhmm(x)}</option>`; return o; };
+    app.innerHTML = `
+      <section class="hero small"><h1>${old ? 'Change my study plan' : 'Make your study plan'}</h1><p>Key in the times you will study each day and the subjects you find hardest. Hatua makes your timetable from them${p.acct ? ', and your teacher can see it' : ''}.</p></section>
+      ${!old && p.acct ? `<p class="note warn">Your teacher asks every learner to make a study plan before starting.</p>` : ''}
+      <form class="card form" id="pf">
+        <fieldset class="sess"><legend><label class="check"><input type="checkbox" name="amon" ${pl.am ? 'checked' : ''}> <span>Morning study</span></label></legend>
+          <div class="row nomargin"><label>From<select name="ams">${opts(510, 630, pl.am ? pl.am[0] : 510)}</select></label><label>To<select name="ame">${opts(600, 720, pl.am ? pl.am[1] : 720)}</select></label></div>
+          <p class="muted small">Start at 8:30 or 9:00. Morning study ends by 12:00.</p></fieldset>
+        <fieldset class="sess"><legend><label class="check"><input type="checkbox" name="pmon" ${pl.pm ? 'checked' : ''}> <span>Afternoon study</span></label></legend>
+          <div class="row nomargin"><label>From<select name="pms">${opts(870, 930, pl.pm ? pl.pm[0] : 870)}</select></label><label>To<select name="pme">${opts(960, 1020, pl.pm ? pl.pm[1] : 1020)}</select></label></div>
+          <p class="muted small">Afternoon study is between 2:30 and 5:00.</p></fieldset>
+        <fieldset class="weakset"><legend>My weak subjects <small>(up to ${PL.MAX_WEAK} — they get extra lessons)</small></legend>
+          <div class="grid chks">${PL.SUBJECTS.map((x) => `<label class="check"><input type="checkbox" name="weak" value="${x.id}" ${pl.weak.indexOf(x.id) >= 0 ? 'checked' : ''}> <span>${esc(x.name)}${inHatua(p.grade, x.id) ? '' : ' <small class="muted">(book study)</small>'}</span></label>`).join('')}</div></fieldset>
+        <div id="pfsum" aria-live="polite"></div>
+        <div class="row"><button class="btn primary" type="submit">${old ? 'Save my plan' : 'Make my timetable'}</button>${old ? '<a class="btn ghost" href="#/plan">Cancel</a>' : ''}</div>
+        ${old ? `<p class="muted small">Your plan started on ${PL.fmtDay(old.start)}. Changing it does not change that date.</p>` : ''}
+      </form>`;
+    const f = $('#pf');
+    const read = () => {
+      const fd = new FormData(f), n = (k) => Number(fd.get(k));
+      return { am: fd.get('amon') ? [n('ams'), n('ame')] : null, pm: fd.get('pmon') ? [n('pms'), n('pme')] : null, weak: fd.getAll('weak').map(String) };
+    };
+    const summary = () => {
+      const plan = read(), bad = PL.validate(plan);
+      if (bad.length) { $('#pfsum').innerHTML = `<div class="note bad">${bad.map(esc).join('<br>')}</div>`; return false; }
+      const sl = PL.daySlots(plan), mins = (plan.am ? plan.am[1] - plan.am[0] : 0) + (plan.pm ? plan.pm[1] - plan.pm[0] : 0);
+      $('#pfsum').innerHTML = `<p class="note good">${Math.floor(mins / 60)} h ${mins % 60 ? (mins % 60) + ' min ' : ''}of study a day: <b>${plural(sl.filter((x) => x.type === 'learn').length, 'lesson')}</b> and <b>${plural(sl.filter((x) => x.type === 'pa').length, 'practice &amp; assessment slot')}</b>.</p>`;
+      return true;
+    };
+    f.addEventListener('change', (e) => {
+      if (e.target.name === 'weak' && read().weak.length > PL.MAX_WEAK) { e.target.checked = false; toast(`Choose at most ${PL.MAX_WEAK} weak subjects.`, true); }
+      summary();
+    });
+    summary();
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!summary()) return;
+      const plan = Object.assign(read(), { start: (old && old.start) || PL.firstDay(Date.now()) });
+      const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Saving…';
+      if (p.acct) {
+        let r;
+        try { r = await C.rpc('hatua_save_plan', { p_token: LS.token, p_plan: plan }); } catch (err) { r = { error: err.offline ? 'offline' : 'x' }; }
+        if (r && r.error === 'session') { sessionLost(); return; }
+        if (r && r.plan) { srvOf(p).plan = r.plan; delete p.pendingPlan; }
+        else { p.pendingPlan = plan; toast('Saved on this phone. It will reach your teacher when you are online.'); }
+      } else p.plan = plan;
+      delete DB.picks[p.id]; save();
+      toast(old ? 'Your plan is saved.' : 'Your timetable is ready!');
+      location.hash = '#/plan';
+    });
+  }
+
   /* ---------------- teacher ---------------- */
   const TKEY = 'hatua.teacher.v1';
   let T = (() => { try { return JSON.parse(localStorage.getItem(TKEY)) || { reports: [] }; } catch (e) { return { reports: [] }; } })();
@@ -861,6 +1162,18 @@
     r.attempts.forEach((a) => { a.items = cleanItems(a.items); a.marks = cleanMarks(a.marks); a.topicId = a.akey; const s = rescore(a); a.p = pct(s.score, s.max); a.sc = s; });
     TC = r;
     const L = r.learners;
+    const rules = Object.assign({}, PL.DEFAULT_RULES, r.class.rules || {});
+    const today = r.today || PL.dayKey(Date.now());
+    const pc = {};
+    const cnt = (lid, d) => ((pc[lid] = pc[lid] || {})[d] = pc[lid][d] || { p: 0, a: 0 });
+    (r.practice || []).forEach((x) => { cnt(x.l, x.d).p += x.n; });
+    r.attempts.forEach((a) => { cnt(a.learner, PL.dayKey(a.at)).a++; });
+    const led = {};
+    L.forEach((l) => { led[l.id] = l.plan && l.plan.start ? PL.ledger({ rules, start: l.plan.start, today, counts: pc[l.id] || {} }) : null; });
+    Object.assign(TC, { rules, today, led });
+    const finished = L.filter((l) => led[l.id] && led[l.id].today && led[l.id].today.metToday).length;
+    const noPlan = L.filter((l) => !led[l.id]).length;
+    const studyToday = !!(rules.days & (1 << PL.dow(today)));
     const keys = [...new Set(r.attempts.map((a) => a.akey))].sort((x, y) => akeyOrder(x) - akeyOrder(y));
     const titleOf = (k) => {
       const t = topicById(k);
@@ -880,6 +1193,20 @@
         <p>Learners sign in at <b>${esc(SITE.replace(/^https?:\/\//, ''))}</b> with</p></div>
         <div class="bigcode"><span>Class code</span><b>${esc(r.class.code)}</b></div>${QR ? `<img class="qr" src="${QR}" alt="QR code that opens Hatua" width="96" height="96">` : ''}</section>
       ${testNote()}
+      <div class="card" id="daily"><h2>Daily work</h2>
+        <form class="form rules" id="rules"><div class="row nomargin">
+          <label>Practice questions a day<input type="number" name="practice" min="0" max="100" required value="${rules.practice}"></label>
+          <label>Assessments a day<input type="number" name="assess" min="0" max="10" required value="${rules.assess}"></label></div>
+          <fieldset class="days"><legend>Study days</legend>${PL.DAYS3.map((d, i) => `<label class="check"><input type="checkbox" name="day" value="${i}" ${rules.days & (1 << i) ? 'checked' : ''}> <span>${d}</span></label>`).join('')}</fieldset>
+          <div class="row nomargin"><button class="btn" type="submit">Save rules</button><span class="muted small">Work a learner misses on a study day is added to their next study day (up to two days’ worth). New rules also apply to past days.</span></div></form>
+        ${L.length ? `<p>${studyToday ? `<b>${finished} of ${L.length}</b> learners have finished today’s work (${PL.fmtDay(today)}).` : `Today (${PL.fmtDay(today)}) is not a study day.`}${noPlan ? ` <span class="pill y">${noPlan} without a study plan yet</span>` : ''}</p>
+        <div><table class="tbl daily"><thead><tr><th>Learner · last 14 days</th><th>Today</th></tr></thead><tbody>
+        ${L.map((l) => { const g = led[l.id]; const t = g && g.today;
+          return `<tr><td><a href="#/teacher/l/${esc(cid)}/${esc(l.id)}">${esc(l.name)}</a>${g ? `<br>${stripHtml(g, today)}<br><small>${g.streak ? '🔥 ' + g.streak + ' in a row · ' : ''}${g.missed ? `<b class="r">${plural(g.missed, 'day')} missed</b>` : 'no days missed'}<br>Weak: ${(l.plan.weak || []).map((w) => esc((PL.subject(w) || { short: w }).short)).join(', ') || 'none chosen'}</small>` : ''}</td>${!g ? '<td class="muted wrap">No study plan yet — they make one when they first sign in.</td>' : `
+            <td class="${t.status === 'today' && (t.dueP || t.dueA) ? (t.metToday ? 'g' : t.doneP || t.doneA ? 'y' : 'r') : ''}">${t.status === 'before' ? 'Starts ' + PL.fmtDay(l.plan.start) : t.dueP || t.dueA ? `${t.doneP}/${t.dueP} practice<br>${t.doneA}/${t.dueA} assessments${t.carryP || t.carryA ? '<br><small>includes carried-over work</small>' : ''}` : 'Rest day'}</td>`}</tr>`; }).join('')}
+        </tbody></table></div>
+        <p class="legend small"><span class="k g"></span> done <span class="k y"></span> part done <span class="k r"></span> missed <span class="k b"></span> extra on a rest day <span class="k n"></span> rest day · open a learner for their timetable and daily numbers</p>` : '<p class="muted">Add learners below. Each one makes a study plan the first time they sign in.</p>'}
+      </div>
       <div class="card"><div class="row between nomargin"><h2>Results</h2>${r.attempts.length ? `<button class="btn" id="csv" type="button">Download results (CSV)</button>` : ''}</div>
         ${keys.length ? `<label class="filter">Show <select id="flt"><option value="">All assessments taken</option>${keys.map((k) => `<option value="${esc(k)}" ${k === sel ? 'selected' : ''}>${esc(titleOf(k))}</option>`).join('')}</select></label>
         <table class="tbl"><thead><tr><th>Learner</th>${sel ? '' : '<th>Assessment</th>'}<th>First mark</th><th>Attempts</th><th>Average</th><th>Method marks</th><th></th></tr></thead><tbody>
@@ -892,6 +1219,15 @@
         <div id="slips"></div></div>
       <details class="card"><summary>Delete this class</summary><p>This removes the class, all its learners and all their assessments. It cannot be undone.</p><button class="btn" id="delc" type="button">Delete ${esc(r.class.name)}</button></details>`;
     const f = $('#flt'); if (f) f.addEventListener('change', () => { sessionStorage.setItem('hatua.tfilter.' + cid, f.value); teacherClass(cid); });
+    $('#rules').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const days = fd.getAll('day').reduce((m, d) => m | (1 << Number(d)), 0);
+      if (!days) { toast('Choose at least one study day.', true); return; }
+      const x = await trpc('hatua_set_class_rules', { p_class: cid, p_practice: Number(fd.get('practice')), p_assess: Number(fd.get('assess')), p_days: days });
+      if (x && x.error === 'rules') { toast('Practice must be 0–100 and assessments 0–10 a day.', true); return; }
+      if (!rpcFail(x)) { toast('Rules saved. Learners get them the next time they open Hatua.'); teacherClass(cid); }
+    });
     const cv = $('#csv'); if (cv) cv.addEventListener('click', () => classCsv(r, titleOf));
     $('#addl').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -926,6 +1262,38 @@
       const x = await trpc('hatua_delete_class', { p_class: cid });
       if (!rpcFail(x)) { toast('Class deleted.'); location.hash = '#/teacher'; }
     });
+  }
+
+  async function teacherLearner(cid, lid) {
+    setNav('teacher');
+    const n = routeSeq;
+    if (!C.teacher.session()) return teacherSignIn();
+    loading();
+    if (!TC || TC.class.id !== cid || !TC.led) { await teacherClass(cid); if (!fresh(n) || !TC) return; }
+    const l = TC.learners.find((x) => x.id === lid);
+    if (!l) { app.innerHTML = `<div class="card"><p>That learner was not found.</p><a class="btn" href="#/teacher/c/${esc(cid)}">Back to the class</a></div>`; return; }
+    const g = TC.led[lid], plan = l.plan, rules = TC.rules, today = TC.today;
+    const at = TC.attempts.filter((a) => a.learner === lid).sort((x, y) => y.at - x.at);
+    const bySub = {};
+    (TC.practice || []).filter((x) => x.l === lid && x.d > PL.addDays(today, -14)).forEach((x) => {
+      const t = topicById(x.t), k = t ? t.subject : 'other';
+      const o = (bySub[k] = bySub[k] || { n: 0, c: 0 }); o.n += x.n; o.c += x.c;
+    });
+    const recent = g ? g.rows.slice(-14).reverse() : [];
+    app.innerHTML = `
+      <nav class="crumbs"><a href="#/teacher">Your classes</a> › <a href="#/teacher/c/${esc(cid)}">${esc(TC.class.name)}</a> › ${esc(l.name)}</nav>
+      <section class="card"><h1>${esc(l.name)}</h1><p>Username <code>${esc(l.username)}</code> · Grade ${TC.class.grade}</p>
+        ${plan ? `<p>${esc(hoursText(plan))}<br>Weak subjects: <b>${(plan.weak || []).map((w) => esc((PL.subject(w) || { name: w }).name)).join(', ') || 'none chosen'}</b><br>Plan started ${PL.fmtDay(plan.start)}${l.plan_at ? ' · last changed ' + fmtDate(l.plan_at) : ''}</p>
+          <div class="tries"><div><span>Streak</span><b>${g.streak}</b></div><div><span>Days missed</span><b>${g.missed}</b></div><div><span>Assessments</span><b>${at.length}</b></div><div><span>Today</span><b>${g.today.metToday ? '✓ Done' : g.today.status === 'today' && (g.today.dueP || g.today.dueA) ? `${g.today.doneP}/${g.today.dueP} · ${g.today.doneA}/${g.today.dueA}` : '—'}</b></div></div>`
+        : '<p class="note warn">No study plan yet. The learner makes one the first time they sign in.</p>'}
+      </section>
+      ${g ? `<div class="card"><h2>Last 4 weeks</h2>${calendarHtml(g, today)}</div>
+      <div class="card"><h2>Day by day</h2><table class="tbl"><thead><tr><th>Day</th><th>Practice</th><th>Assessments</th><th></th></tr></thead><tbody>
+        ${recent.map((r) => `<tr><td>${PL.fmtDay(r.day)}</td><td>${r.doneP}${r.dueP ? ' / ' + r.dueP : ''}</td><td>${r.doneA}${r.dueA ? ' / ' + r.dueA : ''}</td><td><span class="pill ${ST[r.status][0]}">${ST[r.status][1]}</span>${r.carryP || r.carryA ? ' <small class="muted">incl. carried over</small>' : ''}</td></tr>`).join('')}
+      </tbody></table></div>` : ''}
+      ${plan ? `<div class="card"><h2>Timetable</h2>${timetableHtml(TC.class.grade, plan, rules, lid, today, null)}</div>` : ''}
+      <div class="card"><h2>Practice in the last 14 days</h2>${Object.keys(bySub).length ? `<table class="tbl"><thead><tr><th>Subject</th><th>Questions</th><th>Right first time</th></tr></thead><tbody>${Object.keys(bySub).map((k) => `<tr><td>${esc((PL.subject(k) || { name: 'Other' }).name)}</td><td>${bySub[k].n}</td><td>${pct(bySub[k].c, bySub[k].n)}%</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No practice yet.</p>'}</div>
+      <div class="card"><h2>Assessments</h2>${at.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Assessment</th><th>Attempt</th><th>Score</th></tr></thead><tbody>${at.map((a) => `<tr><td>${fmtDate(a.at)}</td><td>${esc(a.title)}</td><td>${esc(tryLabel(a.no))}</td><td><a href="#/teacher/a/${esc(cid)}/${esc(a.id)}"><b>${a.sc.score}/${a.sc.max}</b> (${a.p}%)</a></td></tr>`).join('')}</tbody></table>` : '<p class="muted">No assessments yet.</p>'}</div>`;
   }
   function akeyOrder(k) { const i = H.TOPICS.findIndex((t) => t.id === k); return i >= 0 ? i : 1000 + (parseInt(k.replace('test', ''), 10) || 0); }
   /** assessment key of a mixed test; maths keeps the original 'test7' / 'test8' */
@@ -1084,6 +1452,6 @@
 
   updateWho();
   route();
-  if (LS) sync().then((changed) => { if (changed && (location.hash === '#/' || location.hash === '') && me()) home(); });
+  if (LS) sync().then((changed) => { if (changed && me() && (needsPlan(me()) || location.hash === '#/' || location.hash === '' || location.hash === '#/plan')) route(); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

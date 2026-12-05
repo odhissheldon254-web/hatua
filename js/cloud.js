@@ -94,7 +94,10 @@
   /* ============ stand-in server in this browser (test mode) ============ */
   function demo() {
     const KEY = 'hatua.demo-server.v1';
-    const load = () => Object.assign({ users: [], teachers: {}, classes: [], learners: [], sessions: {}, attempts: [] }, store.get(KEY) || {});
+    const load = () => Object.assign({ users: [], teachers: {}, classes: [], learners: [], sessions: {}, attempts: [], practice: [] }, store.get(KEY) || {});
+    const today = () => H.plan.dayKey(Date.now());
+    const rulesOf = (c) => ({ practice: c.req_practice == null ? 20 : c.req_practice, assess: c.req_assess == null ? 2 : c.req_assess, days: c.study_days == null ? 31 : c.study_days });
+    const UUID = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/;
     const rand = (n) => { const b = new Uint32Array(1); crypto.getRandomValues(b); return b[0] % n; };
     const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     const newPin = () => String(rand(10000)).padStart(4, '0');
@@ -124,7 +127,7 @@
         const name = String(a.p_name || '').trim(); if (!name || name.length > 40) return err('name');
         if (db.classes.filter((c) => c.teacher_id === id).length >= 30) return err('too_many');
         let code; do { code = ''; for (let i = 0; i < 6; i++) code += ALPHA[rand(32)]; } while (db.classes.some((c) => c.code === code));
-        const c = { id: H.uuid(), teacher_id: id, name, grade: Number(a.p_grade), code, at: Date.now() };
+        const c = { id: H.uuid(), teacher_id: id, name, grade: Number(a.p_grade), code, at: Date.now(), req_practice: 20, req_assess: 2, study_days: 31 };
         db.classes.push(c); db.teachers[id] = db.teachers[id] || { name: '', school: '' };
         return { id: c.id, code };
       },
@@ -134,6 +137,7 @@
         db.classes = db.classes.filter((c) => c.id !== a.p_class);
         db.learners = db.learners.filter((l) => l.class_id !== a.p_class);
         db.attempts = db.attempts.filter((x) => !lids.includes(x.learner_id));
+        db.practice = db.practice.filter((x) => !lids.includes(x.learner_id));
         return { ok: true };
       },
       async hatua_add_learner(db, a) {
@@ -161,6 +165,7 @@
         if (!l || !owns(db, l.class_id)) return err('denied');
         db.learners = db.learners.filter((x) => x.id !== l.id);
         db.attempts = db.attempts.filter((x) => x.learner_id !== l.id);
+        db.practice = db.practice.filter((x) => x.learner_id !== l.id);
         return { ok: true };
       },
       async hatua_class_detail(db, a) {
@@ -168,9 +173,24 @@
         const c = db.classes.find((x) => x.id === a.p_class);
         const ls = db.learners.filter((l) => l.class_id === c.id);
         const ids = ls.map((l) => l.id);
-        return { class: { id: c.id, name: c.name, grade: c.grade, code: c.code },
-          learners: ls.map((l) => ({ id: l.id, name: l.name, username: l.username, locked: l.locked > Date.now() })).sort((x, y) => x.name.localeCompare(y.name)),
-          attempts: db.attempts.filter((x) => ids.includes(x.learner_id)).map((x) => ({ id: x.id, learner: x.learner_id, akey: x.akey, kind: x.kind, title: x.title, no: x.no, score: x.score, max: x.max, marks: x.marks, at: x.at, items: strip(x.items) })) };
+        const from = H.plan.addDays(today(), -60);
+        const agg = {};
+        db.practice.filter((x) => ids.includes(x.learner_id) && x.day > from).forEach((x) => {
+          const k = x.learner_id + '|' + x.day + '|' + x.topic;
+          const g = (agg[k] = agg[k] || { l: x.learner_id, d: x.day, t: x.topic, n: 0, c: 0 }); g.n++; if (x.ok) g.c++;
+        });
+        return { today: today(), class: { id: c.id, name: c.name, grade: c.grade, code: c.code, rules: rulesOf(c) },
+          learners: ls.map((l) => ({ id: l.id, name: l.name, username: l.username, locked: l.locked > Date.now(), plan: l.plan || null, plan_at: l.plan_at || null })).sort((x, y) => x.name.localeCompare(y.name)),
+          attempts: db.attempts.filter((x) => ids.includes(x.learner_id)).map((x) => ({ id: x.id, learner: x.learner_id, akey: x.akey, kind: x.kind, title: x.title, no: x.no, score: x.score, max: x.max, marks: x.marks, at: x.at, items: strip(x.items) })),
+          practice: Object.values(agg) };
+      },
+      async hatua_set_class_rules(db, a) {
+        if (!owns(db, a.p_class)) return err('denied');
+        const P = Number(a.p_practice), A = Number(a.p_assess), D = Number(a.p_days);
+        if (![P, A, D].every(Number.isInteger) || P < 0 || P > 100 || A < 0 || A > 10 || D < 1 || D > 127) return err('rules');
+        const c = db.classes.find((x) => x.id === a.p_class);
+        c.req_practice = P; c.req_assess = A; c.study_days = D;
+        return { ok: true };
       },
       async hatua_attempt_full(db, a) {
         const x = db.attempts.find((y) => y.id === a.p_attempt);
@@ -202,7 +222,39 @@
       async hatua_learner_logout(db, a) { delete db.sessions[await sha256(String(a.p_token || ''))]; return { ok: true }; },
       async hatua_my_attempts(db, a) {
         const lid = await learnerOf(db, a.p_token); if (!lid) return err('session');
-        return { attempts: db.attempts.filter((x) => x.learner_id === lid).map((x) => ({ id: x.id, akey: x.akey, kind: x.kind, title: x.title, no: x.no, marks: x.marks, at: x.at, items: x.items })) };
+        const l = db.learners.find((x) => x.id === lid), c = db.classes.find((x) => x.id === l.class_id);
+        const from = H.plan.addDays(today(), -200), days = {}, tops = {};
+        db.practice.filter((x) => x.learner_id === lid).forEach((x) => {
+          if (x.day > from) { const g = (days[x.day] = days[x.day] || { d: x.day, n: 0, c: 0 }); g.n++; if (x.ok) g.c++; }
+          const t = (tops[x.topic] = tops[x.topic] || { t: x.topic, n: 0, c: 0 }); t.n++; if (x.ok) t.c++;
+        });
+        return { today: today(), plan: l.plan || null, rules: rulesOf(c),
+          practice: Object.values(days).sort((x, y) => (x.d < y.d ? -1 : 1)), ptopics: Object.values(tops),
+          attempts: db.attempts.filter((x) => x.learner_id === lid).map((x) => ({ id: x.id, akey: x.akey, kind: x.kind, title: x.title, no: x.no, marks: x.marks, at: x.at, items: x.items })) };
+      },
+      async hatua_save_plan(db, a) {
+        const lid = await learnerOf(db, a.p_token); if (!lid) return err('session');
+        const p = a.p_plan;
+        if (!p || typeof p !== 'object' || Array.isArray(p) || JSON.stringify(p).length > 2000 || Object.keys(p).some((k) => ['am', 'pm', 'weak', 'start'].indexOf(k) < 0)
+          || (p.weak != null && (!Array.isArray(p.weak) || p.weak.length > 4)) || ['am', 'pm'].some((k) => p[k] != null && !Array.isArray(p[k]))) return err('plan');
+        const l = db.learners.find((x) => x.id === lid), t = today();
+        const start = l.plan && /^\d{4}-\d{2}-\d{2}$/.test(l.plan.start || '') ? l.plan.start : [t, H.plan.addDays(t, 1)].indexOf(p.start) >= 0 ? p.start : t;
+        l.plan = Object.assign({}, p, { start }); l.plan_at = Date.now();
+        return { plan: l.plan };
+      },
+      async hatua_log_practice(db, a) {
+        const lid = await learnerOf(db, a.p_token); if (!lid) return err('session');
+        if (!Array.isArray(a.p_items) || a.p_items.length > 200) return err('items');
+        const t = today(), y = H.plan.addDays(t, -1);
+        let saved = 0;
+        for (const e of a.p_items) {
+          if (!e || typeof e !== 'object' || !UUID.test(String(e.id || '')) || !/^[a-z0-9-]{1,40}$/.test(String(e.t || ''))) continue;
+          const day = e.d === t || e.d === y ? e.d : t;
+          if (db.practice.filter((x) => x.learner_id === lid && x.day === day).length >= 300) continue;
+          if (db.practice.some((x) => x.id === e.id)) continue;
+          db.practice.push({ id: e.id, learner_id: lid, day, topic: e.t, ok: e.ok === true, at: Date.now() }); saved++;
+        }
+        return { saved };
       },
       async hatua_submit_attempt(db, a) {
         const lid = await learnerOf(db, a.p_token); if (!lid) return err('session');
