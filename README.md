@@ -12,14 +12,31 @@ Learners **learn** a topic, **practise** with instant feedback, then sit **asses
 - Sketch pad for constructions and diagrams.
 - Results with line-by-line working checks and model working; print or save as PDF.
 - Learners download a report file and send it to their teacher. The teacher page re-marks every answer by regenerating each question from its seed, so edited scores and injected content in a file have no effect. Teachers award method marks and export class results as CSV.
-- Works offline once loaded. No accounts, no server, and all data stays in the browser.
+- **Animated clips:** every topic has a short explainer (what you will learn, the key idea, a worked example played step by step), and every model answer has a “Play the steps” button. The phone's own voice reads it aloud, with captions. No video files, so it uses almost no data and works offline.
+- **Accounts (optional):** teachers sign up with email and password, create classes and add learners. Learners sign in with a class code, username and 4-digit PIN (no email needed). Five wrong PINs lock the account for 15 minutes.
+- **First mark, retries and average:** the first attempt at an assessment gives the first mark. Learners can then retry up to 5 times with new questions. The final mark is the average of all attempts. The database enforces the limit.
+- **Teacher dashboard:** results per learner (first mark, attempts, average), every attempt's working, method marks and comments (learners see them), PIN resets, printable login slips and CSV export.
+- Learners without an account can still practise. Their work stays in the browser, and they can send report files to a teacher.
+- Works offline once loaded. Signed-in learners' attempts are sent when the phone is back online.
 
 ## Run
 Static site. Serve the folder with any web server, e.g. `python3 -m http.server`.
 
+While `js/config.js` is empty, Hatua runs in **test mode**: accounts work, but they are kept in this browser only.
+
+## Connect the server (Supabase)
+1. Create a Supabase project (free plan).
+2. Open **SQL Editor**, paste all of `supabase/setup.sql` and run it. It is safe to run again later.
+3. In **Authentication → Sign In / Providers**, keep Email on. For **Authentication → URL Configuration**, set the Site URL to the address of the site.
+4. Copy the **Project URL** and the **publishable key** from **Project Settings → API Keys** into `js/config.js`. Never put the secret (service role) key in this repo.
+
+How the data is protected: Row Level Security is on for every table with no policies, so nobody can read the tables directly. Every action goes through a database function that checks who is asking (a teacher only reaches their own classes, a learner only their own attempts).
+
 ## Tests
 ```
-node test/run.js 400
+node test/run.js 400          # maths: every generator, model answers and the working checker
+./test/sql-test.sh             # database rules on a throwaway Postgres in Docker
+node test/e2e.js <playwright-core path> http://127.0.0.1:8765/ <screenshot dir>   # browser test of accounts, retries, clips
 ```
 The test generates 400 questions from every generator and checks the following:
 - every model step passes the working checker

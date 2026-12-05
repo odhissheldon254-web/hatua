@@ -3,7 +3,7 @@
   'use strict';
   const H = window.H;
   const app = document.getElementById('app');
-  const APPV = 1;
+  const APPV = 2;
   const QPER = 8; // questions per topic assessment
 
   /* ---------------- helpers ---------------- */
@@ -53,6 +53,72 @@
   load();
   const me = () => DB.profiles.find((p) => p.id === DB.current) || null;
 
+  /* ---------------- learner accounts ---------------- */
+  const C = H.cloud;
+  const MAXA = 6; // first attempt + 5 retries
+  const LS_KEY = 'hatua.lsess';
+  let LS = (() => { try { return JSON.parse(localStorage.getItem(LS_KEY)); } catch (e) { return null; } })();
+  const saveLS = () => { try { if (LS) localStorage.setItem(LS_KEY, JSON.stringify(LS)); else localStorage.removeItem(LS_KEY); } catch (e) { /* full */ } };
+  const acctId = (lid) => 'acct-' + lid;
+  function ensureAcctProfile() {
+    if (!LS) return null;
+    const id = acctId(LS.learner.id);
+    let p = DB.profiles.find((x) => x.id === id);
+    if (!p) { p = { id, created: Date.now() }; DB.profiles.push(p); }
+    Object.assign(p, { name: LS.learner.name, grade: LS.class.grade, cls: LS.class.name, school: '', acct: true, username: LS.learner.username, code: LS.class.code });
+    return p;
+  }
+  if (LS) { ensureAcctProfile(); save(); }
+  /** attempts for one assessment, oldest first, not counting refused ones */
+  const attemptsFor = (pid, akey) => (DB.attempts[pid] || []).filter((a) => a.topicId === akey && !a.rejected).sort((x, y) => x.at - y.at);
+  function attemptSummary(pid, akey) {
+    const list = attemptsFor(pid, akey);
+    const ps = list.map((a) => { const s = rescore(a); return pct(s.score, s.max); });
+    return { list, n: list.length, first: list.length ? ps[0] : null, avg: ps.length ? Math.round(ps.reduce((s, x) => s + x, 0) / ps.length) : null, left: Math.max(0, MAXA - list.length) };
+  }
+  const tryLabel = (no) => (no === 1 ? 'First attempt' : 'Retry ' + (no - 1) + ' of ' + (MAXA - 1));
+  let syncing = null;
+  /** send unsent attempts, then pull the learner's attempts (and teacher comments) from the server */
+  function sync() {
+    if (!LS) return Promise.resolve(false);
+    if (syncing) return syncing.then(() => sync()); // a run already going may have missed new work
+    syncing = (async () => {
+      const p = ensureAcctProfile();
+      const mine = (DB.attempts[p.id] = DB.attempts[p.id] || []);
+      try {
+        for (const a of mine.filter((x) => !x.sent && !x.rejected)) {
+          const r = await C.rpc('hatua_submit_attempt', { p_token: LS.token, p_id: a.id, p_akey: a.topicId, p_kind: a.kind, p_title: a.title, p_items: a.items, p_score: a.score, p_max: a.max });
+          if (r && r.no) { a.no = r.no; a.sent = true; }
+          else if (r && r.error === 'limit') { a.rejected = true; }
+          else if (r && r.error === 'session') { sessionLost(); return false; }
+        }
+        const r = await C.rpc('hatua_my_attempts', { p_token: LS.token });
+        if (r && r.error === 'session') { sessionLost(); return false; }
+        if (!r || !Array.isArray(r.attempts)) return false;
+        for (const s of r.attempts) {
+          let a = mine.find((x) => x.id === s.id);
+          if (!a) {
+            a = { id: s.id, kind: s.kind, topicId: s.akey, title: s.title, grade: p.grade, items: s.items, at: s.at, v: APPV, learner: { name: p.name, grade: p.grade, cls: p.cls, school: '' } };
+            Object.assign(a, rescore(a)); mine.push(a);
+          }
+          a.no = s.no; a.sent = true; delete a.rejected;
+          if (s.marks && Object.keys(s.marks).length) DB.marks[a.id] = s.marks;
+        }
+        save();
+        return true;
+      } catch (e) { if (!e.offline) console.warn(e); return false; }
+      finally { syncing = null; }
+    })();
+    return syncing;
+  }
+  function sessionLost() {
+    LS = null; saveLS(); DB.current = null; save();
+    toast('Please sign in again with your class code, username and PIN.', true);
+    location.hash = '#/learners';
+  }
+  const unsent = (pid) => (DB.attempts[pid] || []).filter((a) => !a.sent && !a.rejected).length;
+  window.addEventListener('online', () => sync());
+
   /* ---------------- question factory ---------------- */
   function makeQ(topicId, genIndex, seed) {
     const t = topicById(topicId);
@@ -76,7 +142,7 @@
   function setNav(name) { $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === name)); }
   function updateWho() {
     const p = me();
-    $('#who').textContent = p ? p.name.split(' ')[0] + ' · G' + p.grade : 'Sign in';
+    $('#who').textContent = p ? p.name.split(' ')[0] + (p.acct ? ' · ' + p.cls : ' · G' + p.grade) : 'Sign in';
   }
   $('#who').addEventListener('click', () => { location.hash = '#/learners'; });
 
@@ -93,7 +159,7 @@
     let f = lastField && scope && scope.contains(lastField) ? lastField : scope && $('textarea.work', scope);
     if (!f) return;
     const k = b.dataset.k;
-    const s = f.selectionStart ?? f.value.length, en = f.selectionEnd ?? f.value.length;
+    const s = f.selectionStart != null ? f.selectionStart : f.value.length, en = f.selectionEnd != null ? f.selectionEnd : f.value.length;
     f.value = f.value.slice(0, s) + k + f.value.slice(en);
     f.selectionStart = f.selectionEnd = s + k.length;
     f.focus();
@@ -135,8 +201,17 @@
       <ol>${rows.map((r) => `<li class="w-${r.status}" title="${title[r.status]}"><i>${icon[r.status]}</i><code>${prettyText(r.line)}</code>${r.msg ? `<small>${esc(r.msg)}</small>` : ''}</li>`).join('')}</ol></div>`;
   }
   function modelWorking(q) {
-    return `<div class="model"><h5>Model working</h5><ol>${q.steps.map((s) => `<li>${pretty(esc(s))}</li>`).join('')}</ol><p class="final">Answer: <b>${pretty(q.answerText)}</b></p></div>`;
+    return `<div class="model"><div class="row between nomargin"><h5>Model working</h5><button class="btn small playsteps noprint" type="button" data-t="${esc(q.topicId)}" data-g="${q.genIndex}" data-s="${q.seed}">▶ Play the steps</button></div><ol>${q.steps.map((s) => `<li>${pretty(esc(s))}</li>`).join('')}</ol><p class="final">Answer: <b>${pretty(q.answerText)}</b></p></div>`;
   }
+
+  // "Play the steps": animate the model working of this exact question
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('.playsteps'); if (!b) return;
+    const q = makeQ(b.dataset.t, Number(b.dataset.g), Number(b.dataset.s) >>> 0); if (!q) return;
+    const box = b.closest('.model'); const host = document.createElement('div');
+    box.replaceWith(host);
+    H.clip.mount(host, [H.clip.exampleScene(q, '')], { pretty, autoplay: true });
+  });
 
   /* ---------------- routes ---------------- */
   const routes = [
@@ -147,18 +222,24 @@
     [/^#\/r\/([\w-]+)$/, result],
     [/^#\/progress$/, progress],
     [/^#\/teacher$/, teacher],
+    [/^#\/teacher\/c\/([\w-]+)$/, teacherClass],
+    [/^#\/teacher\/a\/([\w-]+)\/([\w-]+)$/, teacherAttempt],
+    [/^#\/teacher\/files$/, teacherFiles],
     [/^#\/help$/, help],
     [/^#\/about$/, about],
   ];
   let leaveGuard = null;
+  let routeSeq = 0;
   window.addEventListener('beforeunload', (e) => { if (leaveGuard && leaveGuard()) { e.preventDefault(); e.returnValue = ''; } });
   function route() {
     const h = location.hash || '#/';
     for (const [re, fn] of routes) {
       const m = re.exec(h);
       if (m) {
-        if (!me() && fn !== learners && fn !== teacher && fn !== help && fn !== about) { learners(); return; }
+        const open = [learners, teacher, teacherClass, teacherAttempt, teacherFiles, help, about];
+        if (!me() && open.indexOf(fn) < 0) { learners(); updateWho(); return; }
         leaveGuard = null;
+        routeSeq++;
         fn(...m.slice(1));
         app.focus({ preventScroll: true });
         window.scrollTo(0, 0);
@@ -173,9 +254,25 @@
   /* ---------------- learners ---------------- */
   function learners() {
     setNav('');
-    const list = DB.profiles;
+    const list = DB.profiles.filter((p) => !p.acct);
+    const cur = me();
+    const n = LS ? unsent(acctId(LS.learner.id)) : 0;
     app.innerHTML = `
-      <section class="hero small"><h1>Who is learning?</h1><p>Each learner’s work is kept separately on this device.</p></section>
+      <section class="hero small"><h1>Who is learning?</h1><p>Sign in with the class code from your teacher, or practise without an account.</p></section>
+      ${C.live ? '' : `<p class="note warn small">Test mode: Hatua is not connected to its server yet, so accounts are kept on this device only.</p>`}
+      ${LS ? `<div class="card"><h2>Signed in</h2><p><b>${esc(LS.learner.name)}</b> · ${esc(LS.class.name)} (Grade ${LS.class.grade}) · username <code>${esc(LS.learner.username)}</code></p>
+        ${n ? `<p class="note warn small">${n} finished assessment${n > 1 ? 's have' : ' has'} not reached your teacher yet. Connect to the internet and open Hatua again.</p>` : ''}
+        <div class="row">${cur && cur.acct ? '' : `<button class="btn primary" id="useacct" type="button">Continue as ${esc(LS.learner.name.split(' ')[0])}</button>`}<a class="btn ${cur && cur.acct ? 'primary' : ''}" href="#/">Go to topics</a><button class="btn ghost" id="lout" type="button">Sign out</button></div></div>`
+      : `<form class="card form" id="lin" autocomplete="off">
+        <h2>Sign in with your class code</h2>
+        <label>Class code<input name="code" required maxlength="6" autocapitalize="characters" spellcheck="false" placeholder="e.g. K7BQ3M" style="text-transform:uppercase"></label>
+        <label>Username<input name="user" required maxlength="15" autocapitalize="off" spellcheck="false" placeholder="e.g. achieng"></label>
+        <label>PIN<input name="pin" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" type="password" placeholder="4 digits"></label>
+        <button class="btn primary" type="submit">Sign in</button>
+        <p class="muted small">Your teacher gives you the class code, your username and your PIN. Forgot your PIN? Ask your teacher for a new one.</p>
+      </form>`}
+      <h2 class="sect">Practise without an account</h2>
+      <p class="muted small">Work is kept only on this device. Your teacher sees it only if you download a report and send it.</p>
       ${list.length ? `<div class="grid people">${list.map((p) => `<button class="card person ${p.id === DB.current ? 'cur' : ''}" data-id="${p.id}"><b>${esc(p.name)}</b><span>Grade ${p.grade}${p.cls ? ' · ' + esc(p.cls) : ''}</span></button>`).join('')}</div>` : ''}
       <form class="card form" id="newp">
         <h2>${list.length ? 'Add a learner' : 'Start here'}</h2>
@@ -188,6 +285,39 @@
       </form>`;
     const go = () => { sessionStorage.removeItem('hatua.grade'); if (location.hash === '#/' || location.hash === '') route(); else location.hash = '#/'; };
     $$('.person').forEach((b) => b.addEventListener('click', () => { DB.current = b.dataset.id; save(); go(); }));
+    const ua = $('#useacct'); if (ua) ua.addEventListener('click', () => { DB.current = ensureAcctProfile().id; save(); go(); });
+    const lo = $('#lout'); if (lo) lo.addEventListener('click', async () => {
+      const pid = acctId(LS.learner.id);
+      await sync();
+      const left = unsent(pid);
+      const ok = await confirmBox(left ? `${left} assessment${left > 1 ? 's have' : ' has'} not been sent to your teacher. If you sign out now ${left > 1 ? 'they' : 'it'} will be lost. Sign out anyway?` : 'Sign out? Your work is saved for your teacher. Sign in again any time.', 'Sign out');
+      if (!ok) return;
+      C.rpc('hatua_learner_logout', { p_token: LS.token }).catch(() => {});
+      // shared phones: remove this learner's copy from the device
+      delete DB.attempts[pid]; delete DB.practice[pid];
+      Object.keys(DB.drafts).forEach((k) => { if (k.indexOf(pid + ':') === 0) delete DB.drafts[k]; });
+      DB.profiles = DB.profiles.filter((p) => p.id !== pid);
+      if (DB.current === pid) DB.current = null;
+      LS = null; saveLS(); save(); updateWho(); learners();
+    });
+    const lin = $('#lin'); if (lin) lin.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(lin), btn = $('button[type=submit]', lin);
+      btn.disabled = true; btn.textContent = 'Signing in…';
+      let r;
+      try { r = await C.rpc('hatua_learner_login', { p_code: String(fd.get('code')).trim().toUpperCase(), p_username: String(fd.get('user')).trim().toLowerCase(), p_pin: String(fd.get('pin')).trim() }); }
+      catch (err) { r = { error: err.offline ? 'offline' : 'x' }; }
+      btn.disabled = false; btn.textContent = 'Sign in';
+      if (!r || !r.token) {
+        const why = { wrong: 'The class code, username or PIN is not right. Check them and try again.', locked: `Too many wrong PINs. Try again in ${r && r.minutes} minute${r && r.minutes > 1 ? 's' : ''}, or ask your teacher for a new PIN.`, offline: 'No internet connection. Connect and try again.' };
+        toast(why[r && r.error] || 'Could not sign in. Try again.', true); return;
+      }
+      LS = { token: r.token, learner: r.learner, class: r.class }; saveLS();
+      DB.current = ensureAcctProfile().id; save();
+      toast('Welcome, ' + r.learner.name.split(' ')[0] + '!');
+      await sync();
+      go();
+    });
     $('#newp').addEventListener('submit', (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -201,10 +331,9 @@
 
   /* ---------------- home ---------------- */
   function topicStats(pid, tid) {
-    const at = (DB.attempts[pid] || []).filter((a) => a.kind === 'topic' && a.topicId === tid);
-    const best = at.reduce((m, a) => Math.max(m, pct(a.score, a.max)), -1);
+    const s = attemptSummary(pid, tid);
     const pr = (DB.practice[pid] || {})[tid] || { tried: 0, correct: 0 };
-    return { best, attempts: at.length, pr };
+    return { s, pr };
   }
   function home() {
     setNav('home');
@@ -225,8 +354,8 @@
       ${strands.map((s) => `<section class="strand"><h2>${esc(s)}</h2><div class="grid topics">${topics.filter((t) => t.strand === s).map((t) => {
         const st = topicStats(p.id, t.id);
         return `<a class="card topic" href="#/t/${t.id}"><span class="sub">${t.sub}</span><b>${esc(t.title)}</b>
-          <span class="meta">${st.best >= 0 ? `Best test: <strong>${st.best}%</strong>` : 'Not tested yet'}${st.pr.tried ? ` · ${st.pr.correct}/${st.pr.tried} practice` : ''}</span>
-          <span class="bar"><i style="width:${Math.max(0, st.best)}%"></i></span></a>`;
+          <span class="meta">${st.s.n ? `First mark: <strong>${st.s.first}%</strong>${st.s.n > 1 ? ` · Average ${st.s.avg}% (${st.s.n} tries)` : ''}` : 'Not tested yet'}${st.pr.tried ? ` · ${st.pr.correct}/${st.pr.tried} practice` : ''}</span>
+          <span class="bar"><i style="width:${st.s.n ? st.s.avg : 0}%"></i></span></a>`;
       }).join('')}</div></section>`).join('')}`;
     $$('[data-g]').forEach((b) => b.addEventListener('click', () => { sessionStorage.setItem('hatua.grade', b.dataset.g); home(); }));
   }
@@ -245,7 +374,9 @@
       <div id="pane"></div>`;
     const pane = $('#pane');
     if (tab === 'learn') {
-      pane.innerHTML = `<article class="card lesson">${t.lesson}</article><div class="row end"><a class="btn primary" href="#/t/${id}/practice">Start practising →</a></div>`;
+      pane.innerHTML = `<div class="card cliphost"><button class="clipstart" type="button"><span class="cplay" aria-hidden="true">▶</span><span><b>Watch: ${esc(t.title)} in about a minute</b><small>A short animated explainer with a worked example</small></span></button></div>
+        <article class="card lesson">${t.lesson}</article><div class="row end"><a class="btn primary" href="#/t/${id}/practice">Start practising →</a></div>`;
+      $('.clipstart', pane).addEventListener('click', () => H.clip.mount($('.cliphost', pane), H.clip.topicScenes(t, makeQ), { pretty, autoplay: true }));
     } else if (tab === 'practice') practice(t, pane);
     else assessIntro(t, pane);
   }
@@ -313,24 +444,35 @@
   }
 
   /* ---------------- assessments ---------------- */
+  /** the attempts card shared by topic assessments and mixed tests */
+  function triesCard(s) {
+    if (!s.n) return '';
+    return `<div class="card"><div class="tries"><div><span>First mark</span><b>${s.first}%</b></div><div><span>Retries used</span><b>${s.n - 1} of ${MAXA - 1}</b></div>${s.n > 1 ? `<div><span>Average of ${s.n} attempts</span><b>${s.avg}%</b></div>` : ''}</div>
+      <ul class="list">${s.list.slice().reverse().map((a, k) => { const sc = rescore(a); return `<li><a href="#/r/${a.id}">${tryLabel(a.no || s.n - k)} · ${fmtDate(a.at)}</a><b>${sc.score}/${sc.max}${a.sent || !me().acct ? '' : ' <small class="muted">(not sent yet)</small>'}</b></li>`; }).join('')}</ul></div>`;
+  }
+  function startButtons(s, draft, label) {
+    if (s.n >= MAXA && !draft) return `<p class="note">You have used your first attempt and all ${MAXA - 1} retries. Your final mark is the average: <b>${s.avg}%</b>.</p>`;
+    const go = !s.n ? 'Start ' + label : `Retry with new questions (${s.left} left)`;
+    return `<div class="row">${draft ? `<button class="btn primary" id="resume" type="button">Continue where you stopped</button>` : ''}${s.n < MAXA ? `<button class="btn ${draft ? '' : 'primary'}" id="go" type="button">${draft ? (s.n ? `Start a new retry (${s.left} left)` : 'Start a new ' + label) : go}</button>` : ''}</div>`;
+  }
   function assessIntro(t, pane) {
     const p = me();
-    const prev = (DB.attempts[p.id] || []).filter((a) => a.topicId === t.id && a.kind === 'topic').slice(-5).reverse();
+    const s = attemptSummary(p.id, t.id);
     const draft = DB.drafts[p.id + ':' + t.id];
     pane.innerHTML = `
       <div class="card">
         <h2>Topic assessment</h2>
-        <ul class="ticks"><li>${QPER} questions on ${esc(t.title)}</li><li>Every question needs <b>working</b>. You cannot submit a question with an empty working box.</li><li>No hints and no checking until you submit.</li><li>After submitting you see your score, your working checked line by line, and the model working.</li></ul>
-        <div class="row">${draft ? `<button class="btn primary" id="resume" type="button">Continue where you stopped</button>` : ''}<button class="btn ${draft ? '' : 'primary'}" id="go" type="button">${draft ? 'Start a new assessment' : 'Start assessment'}</button></div>
+        <ul class="ticks"><li>${QPER} questions on ${esc(t.title)}</li><li>Every question needs <b>working</b>. You cannot submit a question with an empty working box.</li><li>No hints and no checking until you submit.</li><li>Your <b>first attempt</b> gives your first mark. Then you can retry up to <b>${MAXA - 1} times</b> with new questions. Your final mark is the <b>average</b> of all your attempts.</li></ul>
+        ${startButtons(s, draft, 'assessment')}
       </div>
-      ${prev.length ? `<div class="card"><h3>Your recent attempts</h3><ul class="list">${prev.map((a) => `<li><a href="#/r/${a.id}">${fmtDate(a.at)}</a><b>${a.score}/${a.max}</b></li>`).join('')}</ul></div>` : ''}`;
-    $('#go').addEventListener('click', () => {
+      ${triesCard(s)}`;
+    const gb = $('#go'); if (gb) gb.addEventListener('click', () => {
       const order = [];
       const gens = [...t.gens.keys()];
       const R = H.rng(seed32());
       while (order.length < QPER) order.push(...R.shuffle(gens));
       const items = order.slice(0, QPER).map((gi) => ({ topicId: t.id, genIndex: gi, seed: seed32(), answer: '', working: '', sketch: null }));
-      runAssessment({ id: uid(), kind: 'topic', topicId: t.id, title: t.sub + ' ' + t.title, grade: t.grade, items, started: Date.now() });
+      runAssessment({ id: H.uuid(), kind: 'topic', topicId: t.id, title: t.sub + ' ' + t.title, grade: t.grade, items, started: Date.now() });
     });
     if (draft) $('#resume').addEventListener('click', () => runAssessment(draft));
   }
@@ -339,14 +481,16 @@
     setNav('home');
     const ts = H.TOPICS.filter((t) => t.grade === g);
     const p = me();
+    const s = attemptSummary(p.id, 'test' + g);
     const draft = DB.drafts[p.id + ':test' + g];
     app.innerHTML = `<nav class="crumbs"><a href="#/">Grade ${g}</a> › Mixed test</nav>
       <div class="card"><h1>Grade ${g} mixed test</h1>
-      <ul class="ticks"><li>${ts.length} questions — one from every sub-strand</li><li>Show your working for every question</li><li>Scores are worked out when you submit</li></ul>
-      <div class="row">${draft ? `<button class="btn primary" id="resume" type="button">Continue where you stopped</button>` : ''}<button class="btn ${draft ? '' : 'primary'}" id="go" type="button">${draft ? 'Start a new test' : 'Start test'}</button></div></div>`;
-    $('#go').addEventListener('click', () => {
+      <ul class="ticks"><li>${ts.length} questions — one from every sub-strand</li><li>Show your working for every question</li><li>Scores are worked out when you submit</li><li>First attempt = first mark, then up to ${MAXA - 1} retries with new questions. Final mark = average of all attempts.</li></ul>
+      ${startButtons(s, draft, 'test')}</div>
+      ${triesCard(s)}`;
+    const gb = $('#go'); if (gb) gb.addEventListener('click', () => {
       const items = ts.map((t) => ({ topicId: t.id, genIndex: Math.floor(Math.random() * t.gens.length), seed: seed32(), answer: '', working: '', sketch: null }));
-      runAssessment({ id: uid(), kind: 'test', topicId: 'test' + g, title: 'Grade ' + g + ' mixed test', grade: g, items, started: Date.now() });
+      runAssessment({ id: H.uuid(), kind: 'test', topicId: 'test' + g, title: 'Grade ' + g + ' mixed test', grade: g, items, started: Date.now() });
     });
     if (draft) $('#resume').addEventListener('click', () => runAssessment(draft));
   }
@@ -415,13 +559,22 @@
         const wc = H.checkWorking(it.working, q.ctx || { kind: 'arith' });
         it.wc = { ok: wc.filter((x) => x.status === 'ok').length, bad: wc.filter((x) => x.status === 'bad').length };
       });
-      Object.assign(A, { score, max, at: Date.now(), v: APPV, learner: { name: p.name, grade: p.grade, cls: p.cls, school: p.school } });
+      const before = attemptsFor(p.id, A.topicId).length;
+      if (before >= MAXA) { toast(`You have already used your first attempt and all ${MAXA - 1} retries for this assessment.`, true); delete DB.drafts[dkey]; save(); dirty = false; leaveGuard = null; location.hash = '#/'; return; }
+      Object.assign(A, { score, max, at: Date.now(), v: APPV, no: before + 1, learner: { name: p.name, grade: p.grade, cls: p.cls, school: p.school } });
+      if (p.acct) A.sent = false;
       (DB.attempts[p.id] = DB.attempts[p.id] || []).push(A);
       delete DB.drafts[dkey];
       dirty = false;
       if (!save()) { (DB.attempts[p.id] || []).pop(); return; }
       leaveGuard = null;
-      location.hash = '#/r/' + A.id;
+      if (!p.acct) { location.hash = '#/r/' + A.id; return; }
+      const sb = $('#submit'); if (sb) { sb.disabled = true; sb.textContent = 'Sending to your teacher…'; }
+      sync().then(() => {
+        if (A.rejected) toast('This attempt was not counted: all retries for this assessment were already used.', true);
+        else if (!A.sent) toast('Saved on this phone. It will be sent to your teacher when you are online.');
+        location.hash = '#/r/' + A.id;
+      });
     }
     show();
   }
@@ -445,7 +598,7 @@
     return null;
   }
   function renderAttempt(a, opts = {}) {
-    const marks = DB.marks[a.id] || {};
+    const marks = opts.marks || DB.marks[a.id] || {};
     return a.items.map((it, k) => {
       const q = makeQ(it.topicId, it.genIndex, it.seed);
       if (!q) return `<div class="card"><p>Question ${k + 1} could not be rebuilt.</p></div>`;
@@ -478,6 +631,10 @@
     const a = f.a; const { score, max } = rescore(a);
     const P = pct(score, max);
     const steps = a.items.reduce((s, it) => s + ((it.wc && it.wc.ok) || 0), 0), bad = a.items.reduce((s, it) => s + ((it.wc && it.wc.bad) || 0), 0);
+    const owner = DB.profiles.find((x) => x.id === f.pid) || {};
+    const acct = !!owner.acct;
+    const S = attemptSummary(f.pid, a.topicId);
+    const retryHref = a.kind === 'test' ? '#/test/' + a.topicId.replace('test', '') : '#/t/' + a.topicId + '/assess';
     app.innerHTML = `
       <nav class="crumbs"><a href="#/progress">My work</a> › ${esc(a.title)}</nav>
       <section class="card scorecard">
@@ -485,10 +642,17 @@
         <div><h1>${score} / ${max} correct</h1><p>${esc(a.learner.name)} · ${esc(a.title)} · ${fmtDate(a.at)}</p>
         <p class="muted">Working: ${steps} step${steps === 1 ? '' : 's'} checked correct${bad ? `, ${bad} step${bad > 1 ? 's' : ''} with a mistake` : ''}.</p>
         <p>${P >= 80 ? 'Excellent work — try the next topic or a mixed test.' : P >= 50 ? 'Good effort. Look at the ✗ lines in your working and the model working, then practise again.' : 'Keep going. Re-read the lesson, practise a few questions, then try again.'}</p>
-        <div class="row noprint"><button class="btn primary" id="dl" type="button">Download for teacher</button><button class="btn" id="pr" type="button">Print / Save as PDF</button>${a.kind === 'topic' ? `<a class="btn ghost" href="#/t/${a.topicId}/practice">Practise more</a>` : ''}</div></div>
+        ${a.rejected ? `<p class="note bad small">This attempt was not counted: all retries for this assessment had already been used.</p>` : ''}
+        ${acct ? `<p class="small ${a.sent ? 'muted' : 'note warn'}">${a.sent ? '✓ Your teacher can see this attempt.' : 'Not sent to your teacher yet. It will be sent when you are online.'}</p>` : ''}
+        <div class="row noprint">${!a.rejected && S.left > 0 ? `<a class="btn primary" href="${retryHref}">Retry with new questions (${S.left} left)</a>` : ''}${acct ? '' : `<button class="btn ${!a.rejected && S.left > 0 ? '' : 'primary'}" id="dl" type="button">Download for teacher</button>`}<button class="btn" id="pr" type="button">Print / Save as PDF</button>${a.kind === 'topic' ? `<a class="btn ghost" href="#/t/${a.topicId}/practice">Practise more</a>` : ''}</div></div>
       </section>
+      ${a.rejected ? '' : `<div class="card tries">
+        <div><span>This was your</span><b>${tryLabel(a.no || S.list.indexOf(a) + 1)}</b></div>
+        <div><span>First mark</span><b>${S.first}%</b></div>
+        <div><span>${S.n > 1 ? 'Average of ' + S.n + ' attempts' : 'Average'}</span><b>${S.n > 1 ? S.avg + '%' : '—'}</b></div>
+        <div><span>Retries left</span><b>${S.left}</b></div></div>`}
       ${renderAttempt(a)}`;
-    $('#dl').addEventListener('click', () => downloadReport([a], a.learner));
+    const dlb = $('#dl'); if (dlb) dlb.addEventListener('click', () => downloadReport([a], a.learner));
     $('#pr').addEventListener('click', () => window.print());
   }
 
@@ -516,8 +680,9 @@
       <section class="hero small"><h1>My work</h1><p>${esc(p.name)} · Grade ${p.grade}${p.cls ? ' · ' + esc(p.cls) : ''}</p></section>
       <div class="grid stats"><div class="card stat"><b>${at.length}</b><span>assessments done</span></div><div class="card stat"><b>${tried}</b><span>practice questions</span></div><div class="card stat"><b>${pct(correct, tried)}%</b><span>practice accuracy</span></div></div>
       <div class="card"><div class="row between"><h2>Assessments</h2>${at.length ? `<button class="btn" id="dlall" type="button">Download all for teacher</button>` : ''}</div>
-      ${at.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Assessment</th><th>Score</th><th></th></tr></thead><tbody>${at.map((a) => `<tr><td>${fmtDate(a.at)}</td><td>${esc(a.title)}</td><td><b>${a.score}/${a.max}</b></td><td><a href="#/r/${a.id}">Open</a> · <button class="linkbtn del" data-id="${a.id}" type="button">Delete</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted">No assessments yet. Open a topic and take its assessment.</p>'}</div>`;
-    const d = $('#dlall'); if (d) d.addEventListener('click', () => downloadReport(DB.attempts[p.id], { name: p.name, grade: p.grade, cls: p.cls, school: p.school }));
+      ${at.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Assessment</th><th>Attempt</th><th>Score</th><th></th></tr></thead><tbody>${at.map((a) => { const sc = rescore(a); return `<tr><td>${fmtDate(a.at)}</td><td>${esc(a.title)}</td><td>${a.rejected ? 'Not counted' : esc(tryLabel(a.no || attemptsFor(p.id, a.topicId).indexOf(a) + 1))}${p.acct && !a.sent && !a.rejected ? ' <small class="muted">(not sent)</small>' : ''}</td><td><b>${sc.score}/${sc.max}</b></td><td><a href="#/r/${a.id}">Open</a>${p.acct ? '' : ` · <button class="linkbtn del" data-id="${a.id}" type="button">Delete</button>`}</td></tr>`; }).join('')}</tbody></table>` : '<p class="muted">No assessments yet. Open a topic and take its assessment.</p>'}</div>`;
+    const d = $('#dlall'); if (d && p.acct) d.remove();
+    if (d && !p.acct) d.addEventListener('click', () => downloadReport(DB.attempts[p.id], { name: p.name, grade: p.grade, cls: p.cls, school: p.school }));
     $$('.del').forEach((b) => b.addEventListener('click', () => {
       confirmBox('Delete this attempt from this device? Download it first if your teacher needs it.', 'Delete').then((ok) => {
         if (!ok) return;
@@ -535,24 +700,276 @@
     const L = { name: String(d.learner.name || 'Unknown').slice(0, 60), grade: Number(d.learner.grade) || '', cls: String(d.learner.cls || '').slice(0, 30), school: String(d.learner.school || '').slice(0, 80) };
     const attempts = d.attempts.filter((a) => a && typeof a.id === 'string' && Array.isArray(a.items)).map((a) => ({
       id: String(a.id).slice(0, 40).replace(/[^\w-]/g, ''), kind: a.kind === 'test' ? 'test' : 'topic', topicId: String(a.topicId || ''), title: String(a.title || '').slice(0, 80), grade: Number(a.grade) || '', at: Number(a.at) || 0,
-      items: a.items.slice(0, 40).filter((it) => it && topicById(it.topicId) && topicById(it.topicId).gens[Number(it.genIndex)]).map((it) => ({
-        topicId: it.topicId, genIndex: Number(it.genIndex), seed: Number(it.seed) >>> 0,
-        answer: Array.isArray(it.answer) ? it.answer.slice(0, 2).map((x) => String(x).slice(0, 80)) : String(it.answer == null ? '' : it.answer).slice(0, 200),
-        working: String(it.working || '').slice(0, 5000), qText: String(it.qText || '').slice(0, 2000),
-        sketch: typeof it.sketch === 'string' && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(it.sketch) && it.sketch.length < 600000 ? it.sketch : null,
-      })),
+      items: cleanItems(a.items),
       learner: L,
     }));
     return { learner: L, attempts };
   }
-  function teacher() {
+  /** never trust stored items: keep only known questions and plain values */
+  function cleanItems(items) {
+    return (Array.isArray(items) ? items : []).slice(0, 40).filter((it) => it && typeof it.topicId === 'string' && topicById(it.topicId) && topicById(it.topicId).gens[Number(it.genIndex)]).map((it) => ({
+      topicId: it.topicId, genIndex: Number(it.genIndex), seed: Number(it.seed) >>> 0,
+      answer: Array.isArray(it.answer) ? it.answer.slice(0, 2).map((x) => String(x).slice(0, 80)) : String(it.answer == null ? '' : it.answer).slice(0, 200),
+      working: String(it.working || '').slice(0, 5000), qText: String(it.qText || '').slice(0, 2000),
+      sketch: typeof it.sketch === 'string' && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(it.sketch) && it.sketch.length < 600000 ? it.sketch : null,
+    }));
+  }
+  function cleanMarks(m) {
+    const out = {};
+    if (m && typeof m === 'object') Object.keys(m).slice(0, 40).forEach((k) => { if (/^\d+$/.test(k) && m[k] && typeof m[k] === 'object') out[k] = { m: ['0', '1', '2', ''].indexOf(String(m[k].m == null ? '' : m[k].m)) >= 0 ? String(m[k].m == null ? '' : m[k].m) : '', c: String(m[k].c || '').slice(0, 200) }; });
+    return out;
+  }
+  /* ---------- teacher accounts (online) ---------- */
+  const SITE = location.origin + location.pathname.replace(/index\.html$/, '');
+  // QR code for the address this copy of Hatua is served from (none on test servers)
+  const QR = location.host === 'hatua.odhis.co.ke' ? 'icons/qr-domain.svg' : /github\.io$/.test(location.host) ? 'icons/qr.svg' : '';
+  const fresh = (n) => n === routeSeq; // ignore answers that arrive after the teacher moved on
+  async function trpc(name, args) {
+    try { return await C.rpc(name, args || {}, true); }
+    catch (e) { return { error: e.offline ? 'offline' : 'x' }; }
+  }
+  function rpcFail(r) {
+    if (r && r.error === 'signin') { C.teacher.signOut(); toast('Please sign in again.', true); location.hash = '#/teacher'; if (location.hash === '#/teacher') teacher(); return true; }
+    if (!r || r.error) { toast(r && r.error === 'offline' ? 'No internet connection. Connect and try again.' : 'Something went wrong. Try again.', true); return true; }
+    return false;
+  }
+  const loading = (msg) => { app.innerHTML = `<div class="card"><p class="muted">${esc(msg || 'Loading…')}</p></div>`; };
+  const testNote = () => (C.live ? '' : `<p class="note warn small">Test mode: Hatua is not connected to its server yet. Teacher and learner accounts made now are kept on this device only.</p>`);
+
+  async function teacher() {
+    setNav('teacher');
+    const n = routeSeq;
+    if (!C.teacher.session()) return teacherSignIn();
+    loading();
+    const r = await trpc('hatua_teacher_home');
+    if (!fresh(n)) return;
+    if (r && r.error === 'signin') { await C.teacher.signOut(); return teacherSignIn(); }
+    if (rpcFail(r)) { app.innerHTML = `<div class="card"><p>Could not load your classes.</p><button class="btn" type="button" onclick="location.reload()">Try again</button></div>`; return; }
+    const t = r.teacher || {};
+    app.innerHTML = `
+      <section class="hero small"><h1>Teacher</h1><p>${t.name ? 'Mwalimu ' + esc(t.name) : esc(C.teacher.session().email)}${t.school ? ' · ' + esc(t.school) : ''}</p></section>
+      ${testNote()}
+      ${r.classes.length ? `<div class="grid topics">${r.classes.map((c) => `<a class="card topic" href="#/teacher/c/${esc(c.id)}"><span class="sub">Grade ${c.grade}</span><b>${esc(c.name)}</b><span class="meta">Class code <strong class="code">${esc(c.code)}</strong> · ${c.learners} learner${c.learners === 1 ? '' : 's'}</span></a>`).join('')}</div>` : `<div class="card"><p>Start by creating a class. Each class gets a <b>class code</b> that its learners use to sign in.</p></div>`}
+      <form class="card form" id="newc"><h2>Create a class</h2>
+        <label>Class name<input name="name" required maxlength="40" placeholder="e.g. 7 Blue"></label>
+        <fieldset class="seg"><legend>Grade</legend><label><input type="radio" name="grade" value="7" checked> Grade 7</label><label><input type="radio" name="grade" value="8"> Grade 8</label></fieldset>
+        <button class="btn primary" type="submit">Create class</button></form>
+      <div class="card"><h2>Your details</h2><form class="form" id="tme"><label>Your name<input name="name" maxlength="60" value="${esc(t.name || '')}"></label><label>School<input name="school" maxlength="80" value="${esc(t.school || '')}"></label><button class="btn" type="submit">Save</button></form></div>
+      <div class="row"><a class="btn ghost" href="#/teacher/files">Open report files from learners without accounts</a><button class="btn ghost" id="tout" type="button">Sign out</button></div>`;
+    $('#newc').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const x = await trpc('hatua_create_class', { p_name: String(fd.get('name')).trim(), p_grade: Number(fd.get('grade')) });
+      if (x && x.error === 'too_many') { toast('You already have 30 classes.', true); return; }
+      if (rpcFail(x)) return;
+      location.hash = '#/teacher/c/' + x.id;
+    });
+    $('#tme').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const x = await trpc('hatua_teacher_upsert', { p_name: String(fd.get('name')), p_school: String(fd.get('school')) });
+      if (!rpcFail(x)) { toast('Saved.'); teacher(); }
+    });
+    $('#tout').addEventListener('click', async () => { await C.teacher.signOut(); teacher(); });
+  }
+
+  function teacherSignIn() {
+    app.innerHTML = `
+      <section class="hero small"><h1>Teacher</h1><p>Create classes, give learners their sign-in details, and see every assessment with the learner’s working.</p></section>
+      ${testNote()}
+      <div class="seg tabs wide" role="tablist"><button class="on" data-tab="in" type="button">Sign in</button><button data-tab="up" type="button">Create a teacher account</button></div>
+      <form class="card form" id="tin">
+        <label>Email<input name="email" type="email" required autocomplete="email"></label>
+        <label>Password<input name="pw" type="password" required autocomplete="current-password" minlength="8"></label>
+        <button class="btn primary" type="submit">Sign in</button>
+        <button class="linkbtn" id="forgot" type="button">Forgot your password?</button>
+      </form>
+      <form class="card form" id="tup" hidden>
+        <label>Your name<input name="name" required maxlength="60" autocomplete="name" placeholder="e.g. Jane Mwangi"></label>
+        <label>School<input name="school" maxlength="80" placeholder="e.g. Kilimani Junior School"></label>
+        <label>Email<input name="email" type="email" required autocomplete="email"></label>
+        <label>Password <small>(at least 8 characters)</small><input name="pw" type="password" required minlength="8" autocomplete="new-password"></label>
+        <label class="check"><input type="checkbox" name="ok" required> <span>I am a teacher. I will only add learners whose school or parents have agreed to Hatua keeping their name, class and assessment work.</span></label>
+        <button class="btn primary" type="submit">Create account</button>
+      </form>
+      <p class="muted small"><a href="#/teacher/files">Open report files</a> from learners who practise without an account (no teacher account needed).</p>`;
+    $$('[data-tab]').forEach((b) => b.addEventListener('click', () => {
+      $$('[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
+      $('#tin').hidden = b.dataset.tab !== 'in'; $('#tup').hidden = b.dataset.tab !== 'up';
+    }));
+    const busy = (f, on, label) => { const b = $('button[type=submit]', f); b.disabled = on; b.textContent = label; };
+    $('#tin').addEventListener('submit', async (e) => {
+      e.preventDefault(); const f = e.target, fd = new FormData(f);
+      busy(f, true, 'Signing in…');
+      let r; try { r = await C.teacher.signIn(String(fd.get('email')).trim(), String(fd.get('pw'))); } catch (err) { r = { error: 'No internet connection. Connect and try again.' }; }
+      busy(f, false, 'Sign in');
+      if (r.error) { toast(r.error, true); return; }
+      teacher();
+    });
+    $('#tup').addEventListener('submit', async (e) => {
+      e.preventDefault(); const f = e.target, fd = new FormData(f);
+      busy(f, true, 'Creating…');
+      let r; try { r = await C.teacher.signUp(String(fd.get('email')).trim(), String(fd.get('pw')), String(fd.get('name')).trim(), String(fd.get('school')).trim()); } catch (err) { r = { error: 'No internet connection. Connect and try again.' }; }
+      busy(f, false, 'Create account');
+      if (r.error) { toast(r.error, true); return; }
+      if (r.confirm) { app.innerHTML = `<div class="card"><h1>Check your email</h1><p>We sent a link to <b>${esc(fd.get('email'))}</b>. Open it to confirm your account, then come back and sign in.</p><a class="btn primary" href="#/teacher" onclick="location.reload()">Back to sign in</a></div>`; return; }
+      await trpc('hatua_teacher_upsert', { p_name: String(fd.get('name')).trim(), p_school: String(fd.get('school')).trim() });
+      teacher();
+    });
+    $('#forgot').addEventListener('click', async () => {
+      const em = String($('#tin input[name=email]').value).trim();
+      if (!em) { toast('Type your email first, then tap “Forgot your password?”.', true); return; }
+      let r; try { r = await C.teacher.resetPassword(em); } catch (err) { r = { error: 'No internet connection.' }; }
+      toast(r.error || 'If that email has an account, a reset link is on its way.', !!r.error);
+    });
+  }
+
+  let TC = null; // last class opened, for the attempt review page
+  async function teacherClass(cid) {
+    setNav('teacher');
+    const n = routeSeq;
+    if (!C.teacher.session()) return teacherSignIn();
+    loading();
+    const r = await trpc('hatua_class_detail', { p_class: cid });
+    if (!fresh(n)) return;
+    if (r && r.error === 'denied') { app.innerHTML = `<div class="card"><p>That class was not found in your account.</p><a class="btn" href="#/teacher">Your classes</a></div>`; return; }
+    if (rpcFail(r)) return;
+    r.attempts.forEach((a) => { a.items = cleanItems(a.items); a.marks = cleanMarks(a.marks); a.topicId = a.akey; const s = rescore(a); a.p = pct(s.score, s.max); a.sc = s; });
+    TC = r;
+    const L = r.learners;
+    const keys = [...new Set(r.attempts.map((a) => a.akey))].sort((x, y) => akeyOrder(x) - akeyOrder(y));
+    const titleOf = (k) => { const t = topicById(k); return t ? t.sub + ' ' + t.title : 'Grade ' + k.replace('test', '') + ' mixed test'; };
+    const sel = sessionStorage.getItem('hatua.tfilter.' + cid) || '';
+    const rowsFor = (k) => L.map((l) => {
+      const at = r.attempts.filter((a) => a.learner === l.id && a.akey === k).sort((x, y) => x.no - y.no);
+      return { l, k, at, first: at.length ? at[0].p : null, avg: at.length ? Math.round(at.reduce((s, a) => s + a.p, 0) / at.length) : null };
+    });
+    const shown = sel && keys.indexOf(sel) >= 0 ? rowsFor(sel) : [].concat(...keys.map(rowsFor)).filter((x) => x.at.length);
+    app.innerHTML = `
+      <nav class="crumbs"><a href="#/teacher">Your classes</a> › ${esc(r.class.name)}</nav>
+      <section class="card classhead"><div><span class="sub">Grade ${r.class.grade}</span><h1>${esc(r.class.name)}</h1>
+        <p>Learners sign in at <b>${esc(SITE.replace(/^https?:\/\//, ''))}</b> with</p></div>
+        <div class="bigcode"><span>Class code</span><b>${esc(r.class.code)}</b></div>${QR ? `<img class="qr" src="${QR}" alt="QR code that opens Hatua" width="96" height="96">` : ''}</section>
+      ${testNote()}
+      <div class="card"><div class="row between nomargin"><h2>Results</h2>${r.attempts.length ? `<button class="btn" id="csv" type="button">Download results (CSV)</button>` : ''}</div>
+        ${keys.length ? `<label class="filter">Show <select id="flt"><option value="">All assessments taken</option>${keys.map((k) => `<option value="${esc(k)}" ${k === sel ? 'selected' : ''}>${esc(titleOf(k))}</option>`).join('')}</select></label>
+        <table class="tbl"><thead><tr><th>Learner</th>${sel ? '' : '<th>Assessment</th>'}<th>First mark</th><th>Attempts</th><th>Average</th><th>Method marks</th><th></th></tr></thead><tbody>
+        ${shown.map((x) => `<tr><td>${esc(x.l.name)}</td>${sel ? '' : `<td>${esc(titleOf(x.k))}</td>`}${x.at.length ? `<td><b>${x.first}%</b></td><td>${x.at.length} of ${MAXA}</td><td>${x.avg}%</td><td>${methodSum(x.at)}</td><td>${x.at.map((a) => `<a href="#/teacher/a/${esc(cid)}/${esc(a.id)}" title="${esc(tryLabel(a.no))}">${a.no === 1 ? '1st' : 'R' + (a.no - 1)}</a>`).join(' ')}</td>` : '<td colspan="5" class="muted">Not started</td>'}</tr>`).join('')}
+        </tbody></table><p class="muted small">Marks are worked out again by Hatua from each question, so they cannot be changed by the learner. “1st” is the first attempt, R1–R5 are retries. Open one to see the working and give method marks.</p>`
+        : '<p class="muted">No assessments yet. They appear here as soon as learners submit them.</p>'}</div>
+      <div class="card lcard"><h2>Learners (${L.length})</h2>
+        ${L.length ? `<table class="tbl"><thead><tr><th>Name</th><th>Username</th><th></th></tr></thead><tbody>${L.map((l) => `<tr><td>${esc(l.name)}${l.locked ? ' <small class="pill r">locked</small>' : ''}</td><td><code>${esc(l.username)}</code></td><td><button class="linkbtn pin" data-id="${esc(l.id)}" type="button">New PIN</button> · <button class="linkbtn rm" data-id="${esc(l.id)}" type="button">Remove</button></td></tr>`).join('')}</tbody></table>` : ''}
+        <form class="form" id="addl"><label>Add learners <small>(one full name per line)</small><textarea name="names" rows="4" maxlength="4000" placeholder="Achieng Wanjiru&#10;Brian Otieno&#10;Faith Chebet"></textarea></label><button class="btn primary" type="submit">Add learners</button></form>
+        <div id="slips"></div></div>
+      <details class="card"><summary>Delete this class</summary><p>This removes the class, all its learners and all their assessments. It cannot be undone.</p><button class="btn" id="delc" type="button">Delete ${esc(r.class.name)}</button></details>`;
+    const f = $('#flt'); if (f) f.addEventListener('change', () => { sessionStorage.setItem('hatua.tfilter.' + cid, f.value); teacherClass(cid); });
+    const cv = $('#csv'); if (cv) cv.addEventListener('click', () => classCsv(r, titleOf));
+    $('#addl').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const names = String(new FormData(e.target).get('names')).split(/\n/).map((s) => s.trim().replace(/\s+/g, ' ')).filter(Boolean).slice(0, 80);
+      if (!names.length) return;
+      const btn = $('button[type=submit]', e.target); btn.disabled = true;
+      const made = [];
+      for (const nm of names) {
+        btn.textContent = `Adding ${made.length + 1} of ${names.length}…`;
+        const x = await trpc('hatua_add_learner', { p_class: cid, p_name: nm.slice(0, 60) });
+        if (x && x.error === 'too_many') { toast('A class can have at most 80 learners.', true); break; }
+        if (rpcFail(x)) break;
+        made.push(x);
+      }
+      if (made.length) showSlips(r.class, made, 'New learners');
+      btn.disabled = false; btn.textContent = 'Add learners';
+    });
+    $$('.pin').forEach((b) => b.addEventListener('click', async () => {
+      const l = L.find((x) => x.id === b.dataset.id);
+      if (!(await confirmBox(`Give ${l.name} a new PIN? The old PIN stops working.`, 'New PIN'))) return;
+      const x = await trpc('hatua_reset_pin', { p_learner: l.id });
+      if (!rpcFail(x)) showSlips(r.class, [{ name: l.name, username: l.username, pin: x.pin }], 'New PIN');
+    }));
+    $$('.rm').forEach((b) => b.addEventListener('click', async () => {
+      const l = L.find((x) => x.id === b.dataset.id);
+      if (!(await confirmBox(`Remove ${l.name} and all of their assessments? This cannot be undone.`, 'Remove'))) return;
+      const x = await trpc('hatua_delete_learner', { p_learner: l.id });
+      if (!rpcFail(x)) { toast(l.name + ' removed.'); teacherClass(cid); }
+    }));
+    $('#delc').addEventListener('click', async () => {
+      if (!(await confirmBox(`Delete ${r.class.name}, its ${L.length} learner${L.length === 1 ? '' : 's'} and all their assessments? This cannot be undone.`, 'Delete class'))) return;
+      const x = await trpc('hatua_delete_class', { p_class: cid });
+      if (!rpcFail(x)) { toast('Class deleted.'); location.hash = '#/teacher'; }
+    });
+  }
+  function akeyOrder(k) { const i = H.TOPICS.findIndex((t) => t.id === k); return i >= 0 ? i : 1000 + Number(k.replace('test', '')); }
+  function methodSum(at) {
+    let got = 0, out = 0, any = false;
+    at.forEach((a) => { Object.keys(a.marks || {}).forEach((k) => { const v = a.marks[k].m; if (v !== '' && v != null) { any = true; got += Number(v); } }); out += a.items.length * 2; });
+    return any ? got + '/' + out : '—';
+  }
+  function showSlips(cls, made, title) {
+    const box = $('#slips');
+    box.innerHTML = `<div class="note warn"><b>${esc(title)}: write these down or print them now.</b> PINs are not shown again (you can always give a new PIN).</div>
+      <div class="slipsheet">${made.map((m) => `<div class="slip"><b>${esc(m.name)}</b><span>Website: ${esc(SITE.replace(/^https?:\/\//, ''))}</span><span>Class code: <code>${esc(cls.code)}</code></span><span>Username: <code>${esc(m.username)}</code></span><span>PIN: <code>${esc(m.pin)}</code></span></div>`).join('')}</div>
+      <div class="row"><button class="btn primary" id="prslips" type="button">Print login slips</button><button class="btn ghost" type="button" id="doneslips">Done</button></div>`;
+    $('#prslips').addEventListener('click', () => { document.body.classList.add('printslips'); window.print(); setTimeout(() => document.body.classList.remove('printslips'), 500); });
+    $('#doneslips').addEventListener('click', () => teacherClass(location.hash.split('/').pop()));
+    box.scrollIntoView({ behavior: 'smooth' });
+  }
+  function classCsv(r, titleOf) {
+    const q = (s) => '"' + String(s).replace(/"/g, '""') + '"';
+    const lines = [['Learner', 'Username', 'Assessment', 'Attempt', 'Date', 'Correct', 'Out of', 'Percent', 'Method marks', 'First mark %', 'Average %'].map(q).join(',')];
+    r.learners.forEach((l) => {
+      const mine = r.attempts.filter((a) => a.learner === l.id);
+      [...new Set(mine.map((a) => a.akey))].forEach((k) => {
+        const at = mine.filter((a) => a.akey === k).sort((x, y) => x.no - y.no);
+        const first = at[0].p, avg = Math.round(at.reduce((s, a) => s + a.p, 0) / at.length);
+        at.forEach((a) => lines.push([l.name, l.username, titleOf(k), tryLabel(a.no), new Date(a.at).toISOString().slice(0, 10), a.sc.score, a.sc.max, a.p, methodSum([a]), first, avg].map(q).join(',')));
+      });
+    });
+    const blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' });
+    const el = document.createElement('a'); el.href = URL.createObjectURL(blob); el.download = 'Hatua-' + r.class.name.replace(/[^\w]+/g, '-') + '-results.csv'; document.body.appendChild(el); el.click(); el.remove();
+  }
+  async function teacherAttempt(cid, aid) {
+    setNav('teacher');
+    const n = routeSeq;
+    if (!C.teacher.session()) return teacherSignIn();
+    loading();
+    if (!TC || TC.class.id !== cid) { await teacherClass(cid); if (!fresh(n) || !TC) return; loading(); }
+    const meta = TC.attempts.find((a) => a.id === aid);
+    const full = await trpc('hatua_attempt_full', { p_attempt: aid });
+    if (!fresh(n)) return;
+    if (!meta || (full && full.error === 'denied')) { app.innerHTML = `<div class="card"><p>That attempt was not found.</p><a class="btn" href="#/teacher/c/${esc(cid)}">Back to the class</a></div>`; return; }
+    if (rpcFail(full)) return;
+    const a = { id: aid, items: cleanItems(full.items), topicId: meta.akey, kind: meta.kind };
+    const marks = cleanMarks(full.marks);
+    const s = rescore(a);
+    const l = TC.learners.find((x) => x.id === meta.learner) || { name: '' };
+    const sib = TC.attempts.filter((x) => x.learner === meta.learner && x.akey === meta.akey).sort((x, y) => x.no - y.no);
+    app.innerHTML = `
+      <nav class="crumbs"><a href="#/teacher">Your classes</a> › <a href="#/teacher/c/${esc(cid)}">${esc(TC.class.name)}</a> › ${esc(l.name)}</nav>
+      <div class="card"><h1>${esc(l.name)}</h1><p>${esc(meta.title)} · ${esc(tryLabel(meta.no))} · ${fmtDate(meta.at)}</p>
+        <p><b>${s.score}/${s.max}</b> answers correct (${pct(s.score, s.max)}%, marked again by Hatua). First mark ${sib[0].p}% · average of ${sib.length} attempt${sib.length > 1 ? 's' : ''} ${Math.round(sib.reduce((t, x) => t + x.p, 0) / sib.length)}%.</p>
+        <div class="row">${sib.map((x) => `<a class="btn ${x.id === aid ? 'primary' : ''}" href="#/teacher/a/${esc(cid)}/${esc(x.id)}">${x.no === 1 ? 'First' : 'Retry ' + (x.no - 1)}: ${x.p}%</a>`).join('')}</div>
+        <p class="muted small">Give up to 2 method marks per question for the working. The learner sees your marks and comments. <span id="saved"></span></p></div>
+      ${renderAttempt(a, { teacher: true, marks })}`;
+    let tmr = null;
+    $$('.tmark').forEach((tm) => tm.addEventListener('change', (e) => {
+      const k = tm.dataset.k; marks[k] = marks[k] || {}; marks[k][e.target.dataset.f] = e.target.value;
+      $('#saved').textContent = 'Saving…';
+      clearTimeout(tmr);
+      tmr = setTimeout(async () => {
+        const x = await trpc('hatua_set_marks', { p_attempt: aid, p_marks: marks });
+        if (!rpcFail(x)) { $('#saved') && ($('#saved').textContent = '✓ Saved'); meta.marks = cleanMarks(marks); }
+      }, 600);
+    }));
+  }
+
+  function teacherFiles() {
     setNav('teacher');
     const rows = [];
     for (const rep of T.reports) for (const a of rep.attempts) { const s = rescore(a); rows.push({ rep, a, s }); }
     rows.sort((x, y) => (x.rep.learner.name + x.a.at).localeCompare(y.rep.learner.name + y.a.at));
     const methodTotal = (a) => { const m = DB.marks[a.id] || {}; const vals = Object.values(m).map((x) => x.m).filter((x) => x !== '' && x !== undefined); return vals.length ? vals.reduce((s, x) => s + Number(x), 0) + '/' + a.items.length * 2 : '—'; };
     app.innerHTML = `
-      <section class="hero small"><h1>Teacher</h1><p>Open the report files your learners send you. Hatua rebuilds every question and marks every answer again itself, so scores cannot be edited in the file.</p></section>
+      <nav class="crumbs"><a href="#/teacher">Teacher</a> › Report files</nav><section class="hero small"><h1>Report files</h1><p>For learners who practise without an account: open the report files they send you. Hatua rebuilds every question and marks every answer again itself, so scores cannot be edited in the file.</p></section>
       <div class="card"><label class="btn primary file">Open learner reports<input type="file" id="files" accept=".json,application/json" multiple hidden></label>
       ${rows.length ? `<button class="btn" id="csv" type="button">Download class results (CSV)</button><button class="btn ghost" id="clear" type="button">Remove all reports</button>` : ''}
       <p class="muted small">Reports stay on this device. Nothing is uploaded.</p></div>
@@ -578,9 +995,9 @@
       }
       saveT();
       toast(`${added} assessment${added === 1 ? '' : 's'} added${badFiles ? `, ${badFiles} file${badFiles > 1 ? 's' : ''} could not be read` : ''}.`, badFiles > 0);
-      teacher();
+      teacherFiles();
     });
-    const c = $('#clear'); if (c) c.addEventListener('click', () => confirmBox('Remove all opened reports from this device? Your method marks are kept.', 'Remove').then((ok) => { if (ok) { T = { reports: [] }; saveT(); teacher(); } }));
+    const c = $('#clear'); if (c) c.addEventListener('click', () => confirmBox('Remove all opened reports from this device? Your method marks are kept.', 'Remove').then((ok) => { if (ok) { T = { reports: [] }; saveT(); teacherFiles(); } }));
     const cv = $('#csv'); if (cv) cv.addEventListener('click', () => {
       const q = (s) => '"' + String(s).replace(/"/g, '""') + '"';
       const lines = [['Learner', 'Class', 'School', 'Assessment', 'Date', 'Correct', 'Out of', 'Percent', 'Method marks'].map(q).join(',')];
@@ -625,12 +1042,17 @@
     app.innerHTML = `<article class="card lesson"><h1>About Hatua</h1>
       <p><b>Hatua</b> (Kiswahili for “step”) helps Junior School learners learn Mathematics one step at a time. It covers every sub-strand in the KICD Grade 7 and Grade 8 Mathematics curriculum designs (2024): Numbers, Algebra, Measurements, Geometry, and Data Handling and Probability.</p>
       <p>Every question is generated by the computer, and its answer and model working are worked out by the computer too. Automated tests check tens of thousands of generated questions to make sure every model answer is correct and every model step passes the working checker.</p>
-      <h2>Privacy</h2><ul><li>Hatua has no accounts and no server. Names, answers and working are stored <b>only in this browser</b> on this device.</li><li>Nothing leaves the device unless you download a report and send it yourself.</li><li>Clearing the browser’s data deletes your saved work, so download reports you need to keep.</li></ul>
+      ${QR ? `<h2>Open Hatua on a phone</h2><p>Scan this code with the phone camera:</p><img class="qr big" src="${QR}" alt="QR code that opens ${esc(SITE.replace(/^https?:\/\//, ''))}" width="180" height="180">` : ''}
+      <h2>Privacy</h2>
+      <h3>Practising without an account</h3><ul><li>Names, answers and working are stored <b>only in this browser</b> on this device.</li><li>Nothing leaves the device unless you download a report and send it yourself.</li><li>Clearing the browser’s data deletes your saved work, so download reports you need to keep.</li></ul>
+      <h3>Signing in with a class code</h3><ul><li>Your teacher creates your account. Hatua stores only your name, your username, your class and your assessment work (answers, working and sketches). There is no email address, phone number or photo.</li><li>Only <b>your teacher</b> can see your work. Your PIN is stored scrambled, so nobody can read it, not even the teacher.</li><li>When you sign out on a shared phone, your work is removed from that phone. It stays safe for your teacher.</li><li>Your teacher can delete your account and all your work at any time.</li></ul>
+      <h3>Teachers</h3><ul><li>Teacher accounts store a name, school, email and password (stored scrambled by the sign-in service).</li><li>Learners are children, so teachers must only add learners whose school or parents have agreed.</li></ul>
       <h2>Limits</h2><ul><li>Constructions are done with real instruments on paper; Hatua checks your measurements (within a tolerance) and keeps your sketch for your teacher.</li><li>The mobile money and postal tables are samples for practice, not real tariffs.</li><li>Hatua is independent and is not an official KICD or KNEC product.</li></ul>
       <p class="muted small">Version ${APPV}</p></article>`;
   }
 
   updateWho();
   route();
+  if (LS) sync().then((changed) => { if (changed && (location.hash === '#/' || location.hash === '') && me()) home(); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
