@@ -121,7 +121,7 @@ const at = (day, hhmm) => new Date(`${day}T${hhmm}:00+03:00`);
   await page.check('#pf [name=weak][value=eng]'); await page.click('#pf button[type=submit]'); await page.waitForSelector('.ttcard');
   const st = await page.evaluate(() => JSON.parse(localStorage.getItem('hatua.demo-server.v1')).learners.find((l) => l.username === 'achieng').plan);
   assert(st.start === '2026-12-07' && st.weak.includes('eng'), 'server kept start 2026-12-07 and saved the new weak subject');
-  const forged = await page.evaluate(async () => H.cloud.rpc('hatua_save_plan', { p_token: JSON.parse(localStorage.getItem('hatua.lsess')).token, p_plan: { am: [540, 720], pm: [870, 1020], weak: ['maths', 'sci', 'eng'], start: '2026-12-20' } }));
+  const forged = await page.evaluate(async () => H.cloud.rpc('hatua_save_plan', { p_token: JSON.parse(localStorage.getItem('hatua.lsess')).token, p_plan: { am: [540, 720], pm: [870, 1020], subjects: ['maths', 'eng', 'kis', 'sci', 'sst', 'pts', 'agr', 're', 'cas'], weak: ['maths', 'sci', 'eng'], start: '2026-12-20' } }));
   assert(forged.plan.start === '2026-12-07', 'a learner cannot move the start day to hide missed days');
 
   console.log('Teacher sees daily work');

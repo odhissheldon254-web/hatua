@@ -3,7 +3,7 @@
   'use strict';
   const H = window.H;
   const app = document.getElementById('app');
-  const APPV = 5;
+  const APPV = 6;
   const QPER = 8; // questions per topic assessment
 
   /* ---------------- helpers ---------------- */
@@ -159,7 +159,7 @@
     return p.plan || null;
   }
   /** an account learner whose plan is known to be missing must make one first */
-  const needsPlan = (p) => !!(p && p.acct && DB.srv[p.id] && DB.srv[p.id].fetched && !planOf(p));
+  const needsPlan = (p) => !!(p && p.acct && DB.srv[p.id] && DB.srv[p.id].fetched && (!planOf(p) || !Array.isArray(planOf(p).subjects)));
   function rulesOf(p) { const s = p && p.acct && DB.srv[p.id]; return Object.assign({}, PL.DEFAULT_RULES, (s && s.rules) || {}); }
   function dayCounts(p) {
     const out = {};
@@ -412,7 +412,7 @@
     const qs = st.qs.map((x) => makeQ(x.t, x.g, x.s));
     const endCard = () => `<div class="card tasteend" id="tend">
         <h2>Your free taste is over</h2>
-        <p>${st.ok.every(Boolean) ? 'Well done — you got both questions right!' : st.ok.some(Boolean) ? 'You got one of the two questions right.' : 'Keep going — every learner gets better with practice.'} With an account you can learn every topic in Maths and Science, practise without limits, take assessments with retries, and follow a daily study timetable.</p>
+        <p>${st.ok.every(Boolean) ? 'Well done — you got both questions right!' : st.ok.some(Boolean) ? 'You got one of the two questions right.' : 'Keep going — every learner gets better with practice.'} With an account you can learn every subject — Maths, Science, English, Kiswahili, Social Studies, Pre-Technical, Agriculture, CRE and Creative Arts — practise without limits, take assessments with retries, and follow a daily study timetable.</p>
         <ul class="ticks"><li><b>Learners:</b> ask your teacher or supervisor for a class code, username and PIN, then <a href="#/learners">sign in</a>.</li><li><b>Teachers and supervisors:</b> <a href="#/teacher">create a free account</a>, make a class and add your learners.</li></ul>
       </div>`;
     app.innerHTML = `
@@ -463,9 +463,10 @@
     setNav('home');
     const p = me();
     const g = Number(sessionStorage.getItem('hatua.grade')) || p.grade;
-    const subs = H.SUBJECTS.filter((x) => H.TOPICS.some((t) => t.subject === x.id && t.grade === g));
+    const mine = PL.subjectsOf(planOf(p));
+    const subs = H.SUBJECTS.filter((x) => mine.indexOf(x.id) >= 0 && H.TOPICS.some((t) => t.subject === x.id && t.grade === g));
     let sj = sessionStorage.getItem('hatua.subject') || 'maths';
-    if (!subs.some((x) => x.id === sj)) sj = 'maths';
+    if (!subs.some((x) => x.id === sj)) sj = subs.length ? subs[0].id : 'maths';
     const S = H.subjectOf(sj);
     const topics = H.TOPICS.filter((t) => t.grade === g && t.subject === sj);
     const strands = [...new Set(topics.map((t) => t.strand))];
@@ -507,7 +508,8 @@
     const pane = $('#pane');
     if (tab === 'learn') {
       pane.innerHTML = `<div class="card cliphost"><button class="clipstart" type="button"><span class="cplay" aria-hidden="true">▶</span><span><b>Watch: ${esc(t.title)} in about a minute</b><small>A short animated explainer with a worked example</small></span></button></div>
-        <article class="card lesson">${t.lesson}</article><div class="row end"><a class="btn primary" href="#/t/${id}/practice">Start practising →</a></div>`;
+        <article class="card lesson">${t.lesson}</article>
+        <div class="card"><p><b>Finished the lesson?</b> Take the assessment on ${esc(t.title)} now, while it is fresh. It counts towards today’s work.</p><div class="row"><a class="btn primary" href="#/t/${id}/assess">Take the assessment →</a><a class="btn" href="#/t/${id}/practice">Practise first</a></div></div>`;
       $('.clipstart', pane).addEventListener('click', () => H.clip.mount($('.cliphost', pane), H.clip.topicScenes(t, makeQ), { pretty, autoplay: true }));
     } else if (tab === 'practice') practice(t, pane);
     else if (tab === 'challenge' && H.hardIndexes(t).length) practice(t, pane, true);
@@ -879,7 +881,10 @@
     const t = tid && topicById(tid);
     if (s.type === 'pa') return `<b>Practice &amp; assessment</b>${t ? `<span class="row nomargin"><a class="btn small primary" href="#/t/${t.id}/assess">Assessment: ${esc(t.sub + ' ' + t.title)}</a><a class="btn small" href="#/t/${t.id}/practice">Practise</a></span>` : ''}`;
     const S = PL.subject(sj);
-    if (t) return `<b>${esc(S.name)}</b><span class="row nomargin"><a class="btn small primary" href="#/t/${t.id}">${esc(t.sub + ' ' + t.title)}</a></span>`;
+    if (t) {
+      const today = PL.dayKey(Date.now()), done = attemptSummary(p.id, t.id).list.some((a) => PL.dayKey(a.at) === today);
+      return `<b>${esc(S.name)}: ${esc(t.sub + ' ' + t.title)}</b><span class="row nomargin"><a class="btn small" href="#/t/${t.id}">1 · Lesson</a><a class="btn small ${done ? '' : 'primary'}" href="#/t/${t.id}/assess">2 · Assessment${done ? ' ✓' : ''}</a></span>`;
+    }
     return `<b>${esc(S.name)}</b><span class="muted small">Study from your book and notes${inHatua(p.grade, sj) ? '' : ' — not on Hatua yet'}.</span>`;
   }
   const progBar = (label, done, due) => `<div class="prog ${due && done >= due ? 'done' : ''}"><div class="row between nomargin"><span>${label}</span><b>${done} / ${due}</b></div><span class="bar"><i style="width:${due ? Math.min(100, pct(done, due)) : 100}%"></i></span></div>`;
@@ -931,7 +936,7 @@
       }).join('')}</tr>`;
     });
     return `<div class="ttwrap"><table class="tt"><thead><tr><th></th>${tt.days.map((d) => `<th class="${d.dow === td ? 'tday' : ''}">${PL.DAYS3[d.dow]}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
-      <p class="legend small"><span class="k weak"></span> weak subject (extra lessons) <span class="k book"></span> study from your book — not on Hatua yet</p>`;
+      <p class="legend small"><span class="k weak"></span> weak subject (extra lessons)${PL.subjectsOf(plan).some((sj) => !inHatua(grade, sj)) ? ' <span class="k book"></span> study from your book — not on Hatua yet' : ''}</p>`;
   }
   function calendarHtml(L, today) {
     const map = {}; (L ? L.rows : []).forEach((r) => { map[r.day] = r; });
@@ -1015,9 +1020,10 @@
     setNav('plan');
     const p = me(), old = planOf(p);
     const pl = old || { am: [510, 720], pm: [870, 1020], weak: [] };
+    const mineNow = PL.subjectsOf(old);
     const opts = (a, b, sel) => { let o = ''; for (let x = a; x <= b; x += 10) o += `<option value="${x}" ${x === sel ? 'selected' : ''}>${PL.hhmm(x)}</option>`; return o; };
     app.innerHTML = `
-      <section class="hero small"><h1>${old ? 'Change my study plan' : 'Make your study plan'}</h1><p>Key in the times you will study each day and the subjects you find hardest. Hatua makes your timetable from them${p.acct ? ', and your teacher can see it' : ''}.</p></section>
+      <section class="hero small"><h1>${old ? 'Change my study plan' : 'Make your study plan'}</h1><p>Choose the subjects you are doing, key in the times you will study each day, and pick the subjects you find hardest. Hatua makes your timetable from them${p.acct ? ', and your teacher can see it' : ''}.</p></section>
       ${!old && p.acct ? `<p class="note warn">Your teacher asks every learner to make a study plan before starting.</p>` : ''}
       <form class="card form" id="pf">
         <fieldset class="sess"><legend><label class="check"><input type="checkbox" name="amon" ${pl.am ? 'checked' : ''}> <span>Morning study</span></label></legend>
@@ -1026,8 +1032,10 @@
         <fieldset class="sess"><legend><label class="check"><input type="checkbox" name="pmon" ${pl.pm ? 'checked' : ''}> <span>Afternoon study</span></label></legend>
           <div class="row nomargin"><label>From<select name="pms">${opts(870, 930, pl.pm ? pl.pm[0] : 870)}</select></label><label>To<select name="pme">${opts(960, 1020, pl.pm ? pl.pm[1] : 1020)}</select></label></div>
           <p class="muted small">Afternoon study is between 2:30 and 5:00.</p></fieldset>
-        <fieldset class="weakset"><legend>My weak subjects <small>(up to ${PL.MAX_WEAK} — they get extra lessons)</small></legend>
-          <div class="grid chks">${PL.SUBJECTS.map((x) => `<label class="check"><input type="checkbox" name="weak" value="${x.id}" ${pl.weak.indexOf(x.id) >= 0 ? 'checked' : ''}> <span>${esc(x.name)}${inHatua(p.grade, x.id) ? '' : ' <small class="muted">(book study)</small>'}</span></label>`).join('')}</div></fieldset>
+        <fieldset class="subjset"><legend>Subjects I am doing <small>(untick any you do not take)</small></legend>
+          <div class="grid chks">${PL.SUBJECTS.map((x) => `<label class="check"><input type="checkbox" name="subj" value="${x.id}" ${mineNow.indexOf(x.id) >= 0 ? 'checked' : ''}> <span>${esc(x.name)}${inHatua(p.grade, x.id) ? '' : ' <small class="muted">(book study)</small>'}</span></label>`).join('')}</div></fieldset>
+        <fieldset class="weakset"><legend>My weak subjects <small>(up to ${PL.MAX_WEAK} of the subjects above — they get extra lessons)</small></legend>
+          <div class="grid chks">${PL.SUBJECTS.map((x) => `<label class="check"><input type="checkbox" name="weak" value="${x.id}" ${pl.weak.indexOf(x.id) >= 0 && mineNow.indexOf(x.id) >= 0 ? 'checked' : ''} ${mineNow.indexOf(x.id) >= 0 ? '' : 'disabled'}> <span>${esc(x.name)}</span></label>`).join('')}</div></fieldset>
         <div id="pfsum" aria-live="polite"></div>
         <div class="row"><button class="btn primary" type="submit">${old ? 'Save my plan' : 'Make my timetable'}</button>${old ? '<a class="btn ghost" href="#/plan">Cancel</a>' : ''}</div>
         ${old ? `<p class="muted small">Your plan started on ${PL.fmtDay(old.start)}. Changing it does not change that date.</p>` : ''}
@@ -1035,7 +1043,7 @@
     const f = $('#pf');
     const read = () => {
       const fd = new FormData(f), n = (k) => Number(fd.get(k));
-      return { am: fd.get('amon') ? [n('ams'), n('ame')] : null, pm: fd.get('pmon') ? [n('pms'), n('pme')] : null, weak: fd.getAll('weak').map(String) };
+      return { am: fd.get('amon') ? [n('ams'), n('ame')] : null, pm: fd.get('pmon') ? [n('pms'), n('pme')] : null, subjects: fd.getAll('subj').map(String), weak: fd.getAll('weak').map(String) };
     };
     const summary = () => {
       const plan = read(), bad = PL.validate(plan);
@@ -1046,6 +1054,7 @@
     };
     f.addEventListener('change', (e) => {
       if (e.target.name === 'weak' && read().weak.length > PL.MAX_WEAK) { e.target.checked = false; toast(`Choose at most ${PL.MAX_WEAK} weak subjects.`, true); }
+      if (e.target.name === 'subj') { const w = $(`input[name=weak][value="${e.target.value}"]`, f); w.disabled = !e.target.checked; if (!e.target.checked) w.checked = false; }
       summary();
     });
     summary();
@@ -1509,7 +1518,7 @@
   function about() {
     setNav('');
     app.innerHTML = `<article class="card lesson"><h1>About Hatua</h1>
-      <p><b>Hatua</b> (Kiswahili for “step”) helps Junior School learners learn one step at a time. It covers every sub-strand in the KICD Grade 7 and Grade 8 <b>Mathematics</b> curriculum designs (2024), and the KICD <b>Integrated Science</b> designs (revised 2024), with more subjects on the way.</p>
+      <p><b>Hatua</b> (Kiswahili for “step”) helps Junior School learners learn one step at a time. It covers every sub-strand in the KICD Grade 7 and Grade 8 <b>Mathematics</b> and <b>Integrated Science</b> designs, and the main knowledge in <b>English</b>, <b>Kiswahili</b>, <b>Social Studies</b>, <b>Pre-Technical Studies</b>, <b>Agriculture and Nutrition</b>, <b>CRE</b> and <b>Creative Arts and Sports</b> (KICD designs, revised 2024). Practical work — projects, speaking, compositions, making and performing — is done and marked in class.</p>
       <p>Maths questions and science calculations are generated by the computer, and their answers and model working are worked out by the computer too. Science fact questions come from question banks written to the curriculum design. Automated tests check tens of thousands of generated questions to make sure every model answer is correct and every model step passes the working checker.</p>
       ${QR ? `<h2>Open Hatua on a phone</h2><p>Scan this code with the phone camera:</p><img class="qr big" src="${QR}" alt="QR code that opens ${esc(SITE.replace(/^https?:\/\//, ''))}" width="180" height="180">` : ''}
       <h2>Privacy</h2>

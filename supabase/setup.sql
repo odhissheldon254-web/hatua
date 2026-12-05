@@ -366,7 +366,8 @@ declare v_l uuid := public.hatua_token_learner(p_token); v_old jsonb; v_start da
 begin
   if v_l is null then return json_build_object('error', 'session'); end if;
   if p_plan is null or jsonb_typeof(p_plan) <> 'object' or octet_length(p_plan::text) > 2000
-     or (p_plan - 'am' - 'pm' - 'weak' - 'start') <> '{}'::jsonb
+     or (p_plan - 'am' - 'pm' - 'weak' - 'start' - 'subjects') <> '{}'::jsonb
+     or jsonb_typeof(coalesce(p_plan->'subjects', '[]'::jsonb)) <> 'array' or jsonb_array_length(coalesce(p_plan->'subjects', '[]'::jsonb)) > 12
      or jsonb_typeof(coalesce(p_plan->'weak', '[]'::jsonb)) <> 'array' or jsonb_array_length(coalesce(p_plan->'weak', '[]'::jsonb)) > 4
      or coalesce(jsonb_typeof(p_plan->'am'), 'null') not in ('array', 'null')
      or coalesce(jsonb_typeof(p_plan->'pm'), 'null') not in ('array', 'null') then

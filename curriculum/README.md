@@ -56,3 +56,45 @@ Map reading and interpretation 12 · Weather and climate 10 · Vegetation in Afr
 The Constitution of Kenya 6 · Human rights 8 · Citizenship 10
 ### English G7
 15 themes, each with Listening & Speaking (30), Reading (60), Grammar in use, Writing sub-strands (168-page design).
+
+### Lessons per week (from the Kiswahili G7 design)
+English 5 · Kiswahili/KSL 4 · Mathematics 5 · Integrated Science 5 · Social Studies 4 · Religious Studies 4 · Pre-Technical Studies 4 · Agriculture 4 · Creative Arts and Sports 5
+
+### CRE G7 (120)
+1.1 Importance of learning CRE · 2.1 Accounts of creation · 2.2 Responsibility over animals, fish and birds · 2.3 Responsibility over plants · 2.4 Use and misuse of God's creation ·
+3.1 Functions of the Bible · 3.2 Divisions of the Bible · 3.3 Bible translations · 3.4 Leadership in the Bible: Moses · 4.1 Background to the birth of Jesus Christ ·
+4.2 Annunciation of the birth of John the Baptist · 4.3 The birth and childhood of Jesus Christ · 5.1 Selected forms of worship · 5.2 Role of the Church in education and health ·
+6.1 Human sexuality · 6.2 Christian marriage and family · 6.3 Alcohol, drugs and substance use · 6.4 Gambling · 6.5 Social media
+### CRE G8 (120)
+1.1 Origin and consequences of sin · 1.2 God's plan for redemption · 2.1 Faith and God's promises · 2.2 Abrahamic covenant · 2.3 Leadership in Israel (Saul) ·
+3.1 Healing of blind Bartimaeus · 3.2 Calming the storm · 3.3 Healing of the paralytic · 4.1 Teaching on prayer · 4.2 The lost sheep · 5.1 The Holy Spirit · 5.2 Acts of compassion ·
+6.1 Family relationships · 6.2 Human sexuality: responsible sexual behaviour · 6.3 Sacredness of life · 6.4 Bullying · 6.5 Work: talents and abilities · 6.6 Leisure
+### IRE G7 / G8 and HRE G7 / G8 — read 2026-12-05, NOT built (Sheldon: CRE only)
+### Creative Arts and Sports G7 (150)
+1.1 Introduction to CAS · 1.2 Components of CAS · 2.1 Drawing and painting · 2.2 Rhythm · 2.3 Javelin and sculpture · 2.4 Melody · 2.5 Handball · 2.6 Descant recorder ·
+2.7 Storytelling and animation · 2.8 Football · 2.9 Kenyan folk song · 2.10 Indigenous Kenyan craft: bead work · 2.11 Swimming OR Kenyan indigenous games (optional) · 3.1 Analysis of CAS
+### Creative Arts and Sports G8 (150)
+1.1 Roles of CAS · 1.2 Components of CAS · 2.1 Drawing and painting · 2.2 Rhythm · 2.3 Athletics and montage · 2.4 Melody · 2.5 Netball · 2.6 Fabric decoration ·
+2.7 Descant recorder · 2.8 Verse · 2.9 Volleyball · 2.10 Kenyan folk dance · 2.11 Indigenous Kenyan craft: basketry · 2.12 Swimming OR Kenyan indigenous game (optional) · 3.1 Analysis of CAS
+### Kiswahili G7 (120) — 15 themes × Kusikiliza na Kuzungumza / Kusoma / Kuandika / Sarufi
+Sarufi: aina za nomino (makundi, dhahania, wingi, vitenzi-jina) · vihusishi (-a unganifu, vya sababu) · nyakati na hali (uliopo, uliopita, ujao; hali ya kuendelea) ·
+vitenzi vikuu na visaidizi · vitenzi vishirikishi · ngeli A-WA, U-I, KI-VI, LI-YA · vinyume vya maneno · mnyambuliko: kauli ya kutenda, kutendea, kutendwa · sentensi sahili ·
+ukanushaji kwa kuzingatia nyakati · ukubwa wa nomino · usemi halisi na usemi wa taarifa.
+Kuandika: viakifishi (herufi kubwa, kikomo, mabano, kistari kifupi) · barua ya kirafiki ya kutoa mwaliko · barua ya kuomba msamaha · insha za kubuni (masimulizi, picha, maelezo) ·
+insha ya maelekezo · hotuba ya kupasha habari · baruapepe. Kusoma: ufahamu, ufupisho, novela (maudhui, dhamira, mandhari, ploti, wahusika, mbinu za lugha).
+Kusikiliza: sauti /dh/ /th/, /d/ /nd/; tanzu za fasihi (andishi, simulizi); nyimbo (watoto, bembelezi, kazi, dini), wahusika na lugha katika nyimbo.
+### Kiswahili G8 (120)
+Sarufi: viwakilishi (nafsi, vionyeshi, idadi, sifa, pekee, viulizi, vimilikishi, visisitizi) · nyakati na hali (mazoea, timilifu; uliopita/ujao hali timilifu) ·
+vivumishi (sifa, viashiria, vimilikishi, idadi) · ngeli I-ZI, I-I, U-U, U-YA. Kuandika: viakifishi (alama ya hisi, ritifaa, mtajo, mshazari) · barua ya kirafiki ya kutoa shukrani ·
+barua ya kuomba msaada · insha (masimulizi, mdokezo, maelezo, maelekezo) · hotuba ya kutoa ufafanuzi · baruapepe ya kiofisi. Kusoma: tamthilia (maudhui, wahusika, mandhari, ploti, mbinu za lugha), ufupisho.
+Kusikiliza: mahojiano · sauti /g/ /gh/, /ch/ /sh/ · hadithi: mighani, visasili, hurafa, hekaya; wahusika na matumizi ya lugha.
+### English G7 (150) — 15 themes × Listening & Speaking / Reading / Grammar in Use / Writing
+Grammar: nouns · regular and irregular verbs · simple present and past · comparative and superlative adjectives · adverbs · personal and possessive pronouns · simple prepositions ·
+conjunctions · determiners · formation of adjectives · phrasal verbs · simple sentences · subject–verb agreement · affirmative and negative sentences.
+L&S: polite language · oral narratives · listening for main idea / details · sounds and word stress · conversational skills · consonant and vowel sounds · speeches · interviews · intonation · oral reports.
+Reading: independent reading · simple poems · intensive reading · synonyms and antonyms · fluency · visuals · main idea · fiction.
+Writing: handwriting · punctuation · narrative paragraphs · friendly letter · misspelt words · writing process · packing and shopping lists · dialogues · descriptive writing · notices and posters.
+### English G8 (150)
+Grammar: compound nouns · collective nouns · primary auxiliaries · verbs and tenses · adjectives · adverbs · pronouns · prepositions · conjunctions · determiners and quantifiers ·
+compound sentences · active and passive voice · interrogative sentences. Reading: study skills (reference materials, note making, summary) · class reader (sequencing, setting, characters,
+style: dialogue and repetition, main idea) · poetry · comprehension strategies. Writing: as G7 (punctuation, narratives, friendly letter, dialogues, descriptive, notices and posters).

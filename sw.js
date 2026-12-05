@@ -1,6 +1,6 @@
 /* Hatua offline support: network first, fall back to the cached copy. */
-const CACHE = 'hatua-v5';
-const FILES = ['./', 'index.html', 'css/style.css?v=5', 'js/config.js?v=5', 'js/core.js?v=5', 'js/gen.js?v=5', 'js/topics-g7.js?v=5', 'js/topics-g8.js?v=5', 'js/topics-sci7.js?v=5', 'js/topics-sci8.js?v=5', 'js/challenge.js?v=5', 'js/sketch.js?v=5', 'js/plan.js?v=5', 'js/cloud.js?v=5', 'js/clip.js?v=5', 'js/app.js?v=5', 'manifest.json', 'icons/icon.svg', 'icons/icon-192.png', 'icons/qr.svg', 'icons/qr-domain.svg'];
+const CACHE = 'hatua-v6';
+const FILES = ['./', 'index.html', 'css/style.css?v=6', 'js/config.js?v=6', 'js/core.js?v=6', 'js/gen.js?v=6', 'js/topics-g7.js?v=6', 'js/topics-g8.js?v=6', 'js/topics-sci7.js?v=6', 'js/topics-sci8.js?v=6', 'js/topics-sst.js?v=6', 'js/topics-pts.js?v=6', 'js/topics-agr.js?v=6', 'js/topics-cre.js?v=6', 'js/topics-cas.js?v=6', 'js/topics-eng.js?v=6', 'js/topics-kis.js?v=6', 'js/challenge.js?v=6', 'js/sketch.js?v=6', 'js/plan.js?v=6', 'js/cloud.js?v=6', 'js/clip.js?v=6', 'js/app.js?v=6', 'manifest.json', 'icons/icon.svg', 'icons/icon-192.png', 'icons/qr.svg', 'icons/qr-domain.svg'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

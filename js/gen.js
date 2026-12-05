@@ -122,6 +122,20 @@
   H.SUBJECTS = [
     { id: 'maths', name: 'Mathematics', short: 'Maths' },
     { id: 'sci', name: 'Integrated Science', short: 'Science' },
+    { id: 'eng', name: 'English', short: 'English' },
+    { id: 'kis', name: 'Kiswahili', short: 'Kiswahili' },
+    { id: 'sst', name: 'Social Studies', short: 'Social St.' },
+    { id: 'pts', name: 'Pre-Technical Studies', short: 'Pre-Tech' },
+    { id: 'agr', name: 'Agriculture and Nutrition', short: 'Agriculture' },
+    { id: 're', name: 'Christian Religious Education', short: 'CRE' },
+    { id: 'cas', name: 'Creative Arts and Sports', short: 'Creative Arts' },
   ];
+  /** a topic made from a question bank: rows of [question, right answer, [3 wrong answers], explanation].
+      The rows are split into groups of 4 so an assessment draws from every part of the topic. */
+  H.addBankTopic = (t, rows, extra) => {
+    const gens = [];
+    for (let i = 0; i < rows.length; i += 4) { const part = rows.slice(i, i + 4); gens.push((r) => fact(r, part)); }
+    H.addTopic(Object.assign({}, t, { gens: gens.concat(extra || []) }));
+  };
   H.subjectOf = (id) => H.SUBJECTS.find((x) => x.id === id) || H.SUBJECTS[0];
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -128,6 +128,8 @@ do $$ declare r json; tok text := (select val from v where k='tok'); t date := (
   assert hatua_save_plan(tok, '{"am":[510,720],"evil":"x"}')->>'error' = 'plan', 'unknown key accepted';
   assert hatua_save_plan(tok, '{"am":[510,720],"weak":["a","b","c","d","e"]}')->>'error' = 'plan', '5 weak accepted';
   assert hatua_save_plan(tok, '[1,2]')->>'error' = 'plan', 'array plan accepted';
+  assert hatua_save_plan(tok, '{"am":[510,720],"subjects":"maths"}')->>'error' = 'plan', 'subjects not a list accepted';
+  assert hatua_save_plan(tok, '{"am":[510,720],"subjects":["a","b","c","d","e","f","g","h","i","j","k","l","m"]}')->>'error' = 'plan', '13 subjects accepted';
   r := hatua_save_plan(tok, ('{"am":[510,720],"pm":[870,1020],"weak":["maths"],"start":"' || (t - 30) || '"}')::jsonb);
   assert r->'plan'->>'start' = t::text, 'back-dated start accepted: ' || r::text;
   r := hatua_save_plan(tok, ('{"am":[540,720],"pm":null,"weak":["sci"],"start":"' || (t + 5) || '"}')::jsonb);

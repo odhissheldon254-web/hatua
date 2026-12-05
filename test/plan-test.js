@@ -109,4 +109,21 @@ eq([L.today.status, L.today.doneP], ['before', 3], 'before the plan starts');
 L = P.ledger({ rules: { practice: 20, assess: 2, days: 63 }, start: '2026-12-12', today: '2026-12-13', counts: {} });
 eq([L.rows[0].status, L.today.carryP], ['missed', 20], 'Saturday counts once the teacher adds it');
 
+// ---- chosen subjects: only those are timetabled; weak must be among them
+const six = ['maths', 'eng', 'kis', 'sci', 'sst', 're'];
+for (const weak of [[], ['maths'], ['re', 'kis']]) for (const mask of [31, 63, 127]) {
+  const plan = { am: [510, 720], pm: [870, 1020], subjects: six, weak };
+  ok(P.validate(plan).length === 0, 'six subjects valid');
+  const tt = P.timetable(plan, mask, 'x');
+  const placed = new Set(); tt.days.forEach((d) => d.cells.forEach((c) => c && placed.add(c)));
+  eq([...placed].sort(), six.slice().sort(), 'only chosen subjects placed, all of them');
+  ok(Object.values(tt.quotas).reduce((a, b) => a + b, 0) === tt.perWeek, 'quotas add up (subjects)');
+  weak.forEach((w) => six.filter((x) => weak.indexOf(x) < 0).forEach((x) => ok(tt.quotas[w] >= tt.quotas[x], 'weak gets at least as many')));
+}
+ok(P.validate({ am: [510, 720], pm: null, subjects: ['maths', 'eng'], weak: [] }).length, 'fewer than 3 subjects rejected');
+ok(P.validate({ am: [510, 720], pm: null, subjects: ['maths', 'eng', 'sci'], weak: ['kis'] }).length, 'weak subject not taken rejected');
+ok(P.validate({ am: [510, 720], pm: null, subjects: ['maths', 'eng', 'hacking'], weak: [] }).length, 'unknown chosen subject rejected');
+eq(P.subjectsOf({ am: [510, 720] }).length, 9, 'old plans take all 9 subjects');
+eq(P.subject('re').short, 'CRE', 'Religious Education is CRE');
+
 console.log(`plan tests: ${n} checks passed (${combos} time combinations)`);

@@ -245,7 +245,7 @@
       async hatua_save_plan(db, a) {
         const lid = await learnerOf(db, a.p_token); if (!lid) return err('session');
         const p = a.p_plan;
-        if (!p || typeof p !== 'object' || Array.isArray(p) || JSON.stringify(p).length > 2000 || Object.keys(p).some((k) => ['am', 'pm', 'weak', 'start'].indexOf(k) < 0)
+        if (!p || typeof p !== 'object' || Array.isArray(p) || JSON.stringify(p).length > 2000 || Object.keys(p).some((k) => ['am', 'pm', 'weak', 'start', 'subjects'].indexOf(k) < 0) || (p.subjects != null && (!Array.isArray(p.subjects) || p.subjects.length > 12))
           || (p.weak != null && (!Array.isArray(p.weak) || p.weak.length > 4)) || ['am', 'pm'].some((k) => p[k] != null && !Array.isArray(p[k]))) return err('plan');
         const l = db.learners.find((x) => x.id === lid), t = today();
         const start = l.plan && /^\d{4}-\d{2}-\d{2}$/.test(l.plan.start || '') ? l.plan.start : [t, H.plan.addDays(t, 1)].indexOf(p.start) >= 0 ? p.start : t;

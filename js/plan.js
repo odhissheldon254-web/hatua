@@ -15,10 +15,17 @@
     { id: 'sst', name: 'Social Studies', short: 'Social St.' },
     { id: 'pts', name: 'Pre-Technical Studies', short: 'Pre-Tech' },
     { id: 'agr', name: 'Agriculture and Nutrition', short: 'Agriculture' },
-    { id: 're', name: 'Religious Education (CRE / IRE / HRE)', short: 'Religious Ed.' },
+    { id: 're', name: 'Christian Religious Education', short: 'CRE' },
     { id: 'cas', name: 'Creative Arts and Sports', short: 'Creative Arts' },
   ];
   P.subject = (id) => P.SUBJECTS.find((s) => s.id === id) || null;
+  P.MIN_SUBJECTS = 3;
+  /** the subjects a learner takes (plans made before subjects were chosen take all of them) */
+  P.subjectsOf = (plan) => {
+    const all = P.SUBJECTS.map((s) => s.id);
+    if (!plan || !Array.isArray(plan.subjects)) return all;
+    return all.filter((id) => plan.subjects.indexOf(id) >= 0);
+  };
 
   /* Study windows (minutes after midnight) */
   P.AM = [510, 720];   // 8:30 – 12:00
@@ -49,6 +56,12 @@
     chk(plan.am, P.AM, 'Morning'); chk(plan.pm, P.PM, 'Afternoon');
     if (!plan.am && !plan.pm) bad.push('Choose at least one study session.');
     const weak = Array.isArray(plan.weak) ? plan.weak : [];
+    if (plan.subjects != null) {
+      if (!Array.isArray(plan.subjects) || plan.subjects.some((x) => !P.subject(x))) bad.push('Unknown subject.');
+      else if (new Set(plan.subjects).size !== plan.subjects.length) bad.push('A subject is listed twice.');
+      else if (plan.subjects.length < P.MIN_SUBJECTS) bad.push(`Choose at least ${P.MIN_SUBJECTS} subjects that you are doing.`);
+      else if (weak.some((w) => plan.subjects.indexOf(w) < 0)) bad.push('A weak subject must be one of the subjects you are doing.');
+    }
     if (weak.some((w) => !P.subject(w))) bad.push('Unknown subject.');
     if (weak.length > P.MAX_WEAK) bad.push(`Choose at most ${P.MAX_WEAK} weak subjects.`);
     if (new Set(weak).size !== weak.length) bad.push('A subject is listed twice.');
@@ -72,15 +85,16 @@
   function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 
   /** lessons per subject for the week: every subject at least once, weak subjects weighted double (largest remainder) */
-  P.quotas = function (n, weak) {
-    const W = P.SUBJECTS.map((s) => (weak.indexOf(s.id) >= 0 ? 2 : 1));
+  P.quotas = function (n, weak, subjects) {
+    const ids = subjects || P.SUBJECTS.map((s) => s.id);
+    const W = ids.map((id) => (weak.indexOf(id) >= 0 ? 2 : 1));
     const tot = W.reduce((a, b) => a + b, 0);
     const exact = W.map((w) => (n * w) / tot);
     const q = exact.map(Math.floor);
     let left = n - q.reduce((a, b) => a + b, 0);
     const order = exact.map((x, i) => [x - Math.floor(x), W[i], -i, i]).sort((x, y) => y[0] - x[0] || y[1] - x[1] || y[2] - x[2]);
     for (let k = 0; left > 0; k = (k + 1) % order.length, left--) q[order[k][3]]++;
-    const out = {}; P.SUBJECTS.forEach((s, i) => { out[s.id] = q[i]; });
+    const out = {}; P.SUBJECTS.forEach((s) => { out[s.id] = 0; }); ids.forEach((id, i) => { out[id] = q[i]; });
     return out;
   };
 
@@ -93,8 +107,9 @@
     const days = P.studyDays(mask == null ? P.DEFAULT_RULES.days : mask);
     const learnIdx = slots.map((x, i) => (x.type === 'learn' ? i : -1)).filter((i) => i >= 0);
     const n = learnIdx.length * days.length;
-    const weak = (plan.weak || []).filter((w) => P.subject(w));
-    const quotas = P.quotas(n, weak);
+    const subjects = P.subjectsOf(plan);
+    const weak = (plan.weak || []).filter((w) => subjects.indexOf(w) >= 0);
+    const quotas = P.quotas(n, weak, subjects);
     const left = Object.assign({}, quotas);
     // a fixed shuffled order per learner breaks ties, so classmates get different timetables
     const tie = {}; P.SUBJECTS.forEach((s) => { tie[s.id] = hash((seedStr || '') + ':' + s.id); });
@@ -103,7 +118,7 @@
       const today = {};
       learnIdx.forEach((si, k) => {
         const prev = k > 0 ? cells[learnIdx[k - 1]] : null;
-        const cand = P.SUBJECTS.map((s) => s.id).filter((id) => left[id] > 0);
+        const cand = subjects.filter((id) => left[id] > 0);
         cand.sort((x, y) =>
           (today[x] || 0) - (today[y] || 0) ||          // a subject not yet studied today first
           (x === prev) - (y === prev) ||                // never the same subject twice in a row if avoidable
