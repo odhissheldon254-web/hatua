@@ -137,6 +137,13 @@
     for (let i = 0; i < rows.length; i += 4) { const part = rows.slice(i, i + 4); gens.push((r) => fact(r, part)); }
     H.addTopic(Object.assign({}, t, { gens: gens.concat(extra || []) }));
   };
+  /** More fact rows for a topic made with addBankTopic. New generators go at the END, so saved
+      attempts (which remember a generator's index) still rebuild the same questions. */
+  H.addBankRows = (id, rows) => {
+    const t = H.TOPICS.find((x) => x.id === id);
+    if (!t) throw new Error('addBankRows: no topic ' + id);
+    for (let i = 0; i < rows.length; i += 4) { const part = rows.slice(i, i + 4); t.gens.push((r) => fact(r, part)); }
+  };
   /** Pick n questions for a topic assessment: every generator is used in turn (so the whole topic is covered),
       and no question text appears twice. If a generator has no new question left, another generator of the
       topic is tried. A repeat is kept only when the whole topic has fewer than n different questions.

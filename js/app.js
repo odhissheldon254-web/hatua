@@ -3,7 +3,7 @@
   'use strict';
   const H = window.H;
   const app = document.getElementById('app');
-  const APPV = 8;
+  const APPV = 9;
   const QPER = 8; // questions per topic assessment
 
   /* ---------------- helpers ---------------- */
