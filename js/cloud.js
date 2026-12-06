@@ -131,11 +131,13 @@
     const me = () => { const s = store.get(TS_KEY); return s && s.uid; };
     const owns = (db, cid) => db.classes.some((c) => c.id === cid && c.teacher_id === me());
     const active = (l) => l.status !== 'pending';
+    // unique in all of Hatua: first name + 2 random digits (3 if many are taken), as on the server
     const newUser = (db, cid, name) => {
       const base = name.split(' ')[0].toLowerCase().replace(/[^a-z]/g, '').slice(0, 12) || 'learner';
-      let user = base, n = 1;
-      while (db.learners.some((l) => l.class_id === cid && l.username === user)) user = base + ++n;
-      return user;
+      for (let i = 1; ; i++) {
+        const user = base + (i <= 60 ? 10 + rand(90) : 100 + rand(900));
+        if (!db.learners.some((l) => l.username === user)) return user;
+      }
     };
     async function learnerOf(db, token) {
       const s = db.sessions[await sha256(String(token || ''))];
@@ -274,9 +276,17 @@
         x.marks = a.p_marks; return { ok: true };
       },
       async hatua_learner_login(db, a) {
-        const c = db.classes.find((x) => x.code === String(a.p_code || '').trim().toUpperCase());
-        const l = c && db.learners.find((x) => x.class_id === c.id && x.username === String(a.p_username || '').trim().toLowerCase());
-        if (!l) return err('wrong');
+        const user = String(a.p_username || '').trim().toLowerCase(), code = String(a.p_code || '').trim().toUpperCase();
+        let l, c;
+        if (!code) {
+          const all = db.learners.filter((x) => x.username === user);
+          if (all.length > 1) return err('need_code');
+          l = all[0]; c = l && db.classes.find((x) => x.id === l.class_id);
+        } else {
+          c = db.classes.find((x) => x.code === code);
+          l = c && db.learners.find((x) => x.class_id === c.id && x.username === user);
+        }
+        if (!l || !c) return err('wrong');
         if (l.locked > Date.now()) return err('locked', { minutes: Math.ceil((l.locked - Date.now()) / 60000) });
         if (!/^\d{4}$/.test(String(a.p_pin || '')) || (await sha256(l.salt + a.p_pin)) !== l.pinh) {
           l.fails++; if (l.fails >= 5) { l.fails = 0; l.locked = Date.now() + 15 * 60000; }

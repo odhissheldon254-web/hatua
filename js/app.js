@@ -3,7 +3,7 @@
   'use strict';
   const H = window.H;
   const app = document.getElementById('app');
-  const APPV = 7;
+  const APPV = 8;
   const QPER = 8; // questions per topic assessment
 
   /* ---------------- helpers ---------------- */
@@ -140,7 +140,7 @@
   }
   function sessionLost() {
     LS = null; saveLS(); DB.current = null; save();
-    toast('Please sign in again with your class code, username and PIN.', true);
+    toast('Please sign in again with your username and PIN.', true);
     location.hash = '#/learners';
   }
   const unsent = (pid) => (DB.attempts[pid] || []).filter((a) => !a.sent && !a.rejected).length;
@@ -301,6 +301,8 @@
     [/^#\/join$/, joinClass],
     [/^#\/s\/([a-z]+)$/, subjectPage],
     [/^#\/supervisor$/, supervisor],
+    [/^#\/supervisor\/signup$/, supervisorSignUp],
+    [/^#\/teacher\/signup$/, teacherSignUp],
     [/^#\/teacher\/password$/, teacherPassword],
     [/^#\/try$/, taste],
     [/^#\/t\/([\w-]+)(?:\/(learn|practice|challenge|assess))?$/, topic],
@@ -325,7 +327,7 @@
     for (const [re, fn] of routes) {
       const m = re.exec(h);
       if (m) {
-        const open = [learners, joinClass, taste, teacher, supervisor, teacherPassword, teacherClass, teacherAttempt, teacherFiles, teacherLearner, help, about];
+        const open = [learners, joinClass, taste, teacher, supervisor, teacherSignUp, supervisorSignUp, teacherPassword, teacherClass, teacherAttempt, teacherFiles, teacherLearner, help, about];
         if (!(me() && me().acct) && open.indexOf(fn) < 0) {
           // signed out: the home page welcomes; a signed-in teacher or supervisor goes to their classes
           if (fn === home && C.teacher.session()) { history.replaceState(null, '', '#/teacher'); teacher(); }
@@ -354,33 +356,29 @@
     const cur = me();
     const n = LS ? unsent(acctId(LS.learner.id)) : 0;
     const joined = joinedInfo();
-    const rc = joined.code ? { code: joined.code, name: joined.class && joined.class.name } : lsGet(CLASS_KEY);
-    const knownClass = rc && rc.code && !changingClass;
     app.innerHTML = `
-      <section class="hero small"><h1>${LS ? 'Who is learning?' : 'Sign in to Hatua'}</h1><p>${LS ? 'You are signed in on this phone.' : 'Choose who you are. Learners sign in with their class code, username and PIN. New learners can ask to join with the class code.'}</p></section>
+      <section class="hero small"><h1>${LS ? 'Who is learning?' : 'Sign in to Hatua'}</h1><p>${LS ? 'You are signed in on this phone.' : 'Choose who you are. Learners sign in with their username and PIN. New? Create your account with the class code from your teacher.'}</p></section>
       ${LS ? '' : whoTabs('learner')}
       ${C.live ? '' : `<p class="note warn small">Test mode: Hatua is not connected to its server yet, so accounts are kept on this device only.</p>`}
       ${LS ? `<div class="card"><h2>Signed in</h2><p><b>${esc(LS.learner.name)}</b> · ${esc(LS.class.name)} (Grade ${LS.class.grade}) · username <code>${esc(LS.learner.username)}</code></p>
         ${n ? `<p class="note warn small">${n} finished assessment${n > 1 ? 's have' : ' has'} not reached your teacher yet. Connect to the internet and open Hatua again.</p>` : ''}
         <div class="row">${cur && cur.acct ? '' : `<button class="btn primary" id="useacct" type="button">Continue as ${esc(LS.learner.name.split(' ')[0])}</button>`}<a class="btn ${cur && cur.acct ? 'primary' : ''}" href="#/plan">Go to Today</a><a class="btn" href="#/">My subjects</a><button class="btn ghost" id="lout" type="button">Sign out</button></div></div>`
       : `<form class="card form" id="lin" autocomplete="off">
-        <h2>${knownClass ? 'Sign in' : 'Sign in with your class code'}</h2>
-        ${knownClass ? `<p class="clsline">Class <b>${esc(rc.name || '')}</b> · code <code>${esc(rc.code)}</code> <button class="linkbtn" id="chcls" type="button">Change class</button></p><input type="hidden" name="code" value="${esc(rc.code)}">`
-          : `<label>Class code<input name="code" required maxlength="6" autocapitalize="characters" spellcheck="false" placeholder="e.g. K7BQ3M" style="text-transform:uppercase"></label>`}
-        <label>Username<input name="user" required maxlength="15" autocapitalize="off" spellcheck="false" placeholder="e.g. achieng" value="${esc(joined.username || '')}"></label>
+        <h2>Learner sign in</h2>
+        <label>Username<input name="user" required maxlength="15" autocapitalize="off" spellcheck="false" placeholder="e.g. achieng47" value="${esc(joined.username || '')}"></label>
         <label>PIN<input name="pin" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" type="password" placeholder="4 digits"></label>
+        <label id="codebox" ${needCode ? '' : 'hidden'}>Class code <small>(two learners have this username, so type your class code once)</small><input name="code" maxlength="6" autocapitalize="characters" spellcheck="false" placeholder="e.g. K7BQ3M" style="text-transform:uppercase"></label>
         <button class="btn primary" type="submit">Sign in</button>
-        <p class="muted small">${knownClass ? 'This phone remembers your class, so you only need your username and PIN.' : 'You need the class code only the first time on this phone.'} Forgot your PIN? Ask your teacher for a new one.</p>
+        <p class="muted small">Your username and PIN work on any phone. Forgot them? Ask your teacher or supervisor: they can see your username and give you a new PIN.</p>
       </form>
-      <div class="card"><h2>New to Hatua?</h2><p>If your teacher or supervisor gave you only a <b>class code</b>, ask to join that class. You choose your own PIN, and your teacher approves you.</p><div class="row"><a class="btn" href="#/join">Ask to join my class</a></div></div>`}
+      <div class="card"><h2>New to Hatua? Create your account</h2><p>All you need is your <b>class code</b> from your teacher or supervisor. You choose your own PIN, and your teacher approves your account.</p><div class="row"><a class="btn primary" href="#/join">Create my account</a></div></div>`}
       ${LS ? '' : `<div class="card taste">
         <h2>No class code yet?</h2>
         <p>Try Hatua free: <b>two maths questions</b> with your working checked line by line. You get <b>three chances</b> to answer them.</p>
         <div class="row"><a class="btn primary" href="#/try">Try two questions</a></div>
-        <p class="muted small">To learn every topic, take assessments and get a study timetable, you need an account. Learners get one from their teacher or supervisor, or <a href="#/join">ask to join</a> with a class code. Teacher or supervisor? <a href="#/teacher">Teacher account</a> · <a href="#/supervisor">Supervisor account</a>.</p>
+        <p class="muted small">To learn every topic, take assessments and get a study timetable, you need an account. Learners get one from their teacher or supervisor, or <a href="#/join">create one</a> with a class code. Teacher or supervisor? <a href="#/teacher/signup">Create a teacher account</a> · <a href="#/supervisor/signup">Create a supervisor account</a>.</p>
       </div>`}`;
     const go = () => { sessionStorage.removeItem('hatua.grade'); if (location.hash === '#/plan') route(); else location.hash = '#/plan'; };
-    const cc = $('#chcls'); if (cc) cc.addEventListener('click', () => { changingClass = true; lsSet(JOINED_KEY, null); learners(); const f = $('#lin [name=code]'); if (f) f.focus(); });
     const ua = $('#useacct'); if (ua) ua.addEventListener('click', () => { DB.current = ensureAcctProfile().id; save(); go(); });
     const lo = $('#lout'); if (lo) lo.addEventListener('click', async () => {
       const pid = acctId(LS.learner.id);
@@ -401,16 +399,16 @@
       const fd = new FormData(lin), btn = $('button[type=submit]', lin);
       btn.disabled = true; btn.textContent = 'Signing in…';
       let r;
-      try { r = await C.rpc('hatua_learner_login', { p_code: String(fd.get('code')).trim().toUpperCase(), p_username: String(fd.get('user')).trim().toLowerCase(), p_pin: String(fd.get('pin')).trim() }); }
+      try { r = await C.rpc('hatua_learner_login', { p_code: String(fd.get('code') || '').trim().toUpperCase(), p_username: String(fd.get('user')).trim().toLowerCase(), p_pin: String(fd.get('pin')).trim() }); }
       catch (err) { r = { error: err.offline ? 'offline' : 'x' }; }
       btn.disabled = false; btn.textContent = 'Sign in';
       if (!r || !r.token) {
-        const why = { pending: `Your teacher has not approved you yet${r && r.class ? ' for ' + r.class : ''}. Ask them to open the class in Hatua and tap Approve, then sign in again.`, wrong: 'The class code, username or PIN is not right. Check them and try again.', locked: `Too many wrong PINs. Try again in ${r && r.minutes} minute${r && r.minutes > 1 ? 's' : ''}, or ask your teacher for a new PIN.`, offline: 'No internet connection. Connect and try again.' };
+        const why = { pending: `Your teacher has not approved you yet${r && r.class ? ' for ' + r.class : ''}. Ask them to open the class in Hatua and tap Approve, then sign in again.`, wrong: 'The username or PIN is not right. Check them and try again.', need_code: 'Two learners have this username. Type your class code below, then sign in.', locked: `Too many wrong PINs. Try again in ${r && r.minutes} minute${r && r.minutes > 1 ? 's' : ''}, or ask your teacher for a new PIN.`, offline: 'No internet connection. Connect and try again.' };
+        if (r && r.error === 'need_code') { needCode = true; const cb = $('#codebox'); cb.hidden = false; $('input', cb).required = true; $('input', cb).focus(); }
         toast(why[r && r.error] || 'Could not sign in. Try again.', true); return;
       }
       LS = { token: r.token, learner: r.learner, class: r.class }; saveLS();
-      lsSet(JOINED_KEY, null); changingClass = false;
-      lsSet(CLASS_KEY, { code: r.class.code, name: r.class.name });
+      lsSet(JOINED_KEY, null); needCode = false;
       DB.current = ensureAcctProfile().id; save();
       toast('Welcome, ' + r.learner.name.split(' ')[0] + '!');
       await sync();
@@ -419,8 +417,8 @@
   }
 
   /* ---------------- ask to join a class (the teacher approves) ---------------- */
-  const JOINED_KEY = 'hatua.joined', CLASS_KEY = 'hatua.class', LAST_KEY = 'hatua.last.';
-  let changingClass = false;
+  const JOINED_KEY = 'hatua.joined', LAST_KEY = 'hatua.last.';
+  let needCode = false; // the server asked for a class code (an older username used in two classes)
 
   /* ---------------- welcome: the home page before anyone signs in ---------------- */
   function welcome() {
@@ -430,9 +428,9 @@
         <p>Lessons, practice that checks your working, assessments with retries and a daily study timetable for all nine subjects.</p></section>
       <h2 class="center">Who are you?</h2>
       <div class="grid roles">
-        <a class="card role" href="#/learners"><b>Learner</b><span>Sign in with your username and PIN, or ask to join your class with its class code.</span><span class="btn primary">Learner sign in</span></a>
-        <a class="card role" href="#/teacher"><b>Teacher</b><span>Make classes, add learners, set daily work and see every assessment.</span><span class="btn">Teacher sign in</span></a>
-        <a class="card role" href="#/supervisor"><b>Supervisor</b><span>Run a holiday group or tuition class with the same tools as a teacher.</span><span class="btn">Supervisor sign in</span></a>
+        <div class="card role"><b>Learner</b><span>New? Create your account with the class code from your teacher or supervisor. They approve it, then you sign in with your username and PIN.</span><div class="row nomargin"><a class="btn primary" href="#/learners">Sign in</a><a class="btn" href="#/join">Create account</a></div></div>
+        <div class="card role"><b>Teacher</b><span>Make classes, add learners, set daily work and see every assessment.</span><div class="row nomargin"><a class="btn primary" href="#/teacher">Sign in</a><a class="btn" href="#/teacher/signup">Create account</a></div></div>
+        <div class="card role"><b>Supervisor</b><span>Run a holiday group or tuition class with the same tools as a teacher.</span><div class="row nomargin"><a class="btn primary" href="#/supervisor">Sign in</a><a class="btn" href="#/supervisor/signup">Create account</a></div></div>
       </div>
       <div class="card taste"><h2>Just looking?</h2><p>Try two maths questions free, with your working checked line by line.</p><div class="row"><a class="btn" href="#/try">Try two questions</a></div></div>`;
   }
@@ -456,15 +454,15 @@
     setNav('');
     if (LS) { location.hash = '#/learners'; return; }
     const j = joinedInfo();
-    const sent = (x) => `<div class="card joined"><h2>Request sent ✓</h2>
+    const sent = (x) => `<div class="card joined"><h2>Account created ✓ — waiting for approval</h2>
         <p>You asked to join <b>${esc(x.class.name)}</b> (Grade ${x.class.grade}${x.class.school ? ', ' + esc(x.class.school) : ''}).</p>
         <p class="bigline">Your username is <code>${esc(x.username)}</code></p>
-        <p>Write it down with the class code <code>${esc(x.class.code)}</code>. You need them and your PIN to sign in.</p>
-        <ol><li>Ask your teacher or supervisor to open the class in Hatua and tap <b>Approve</b>.</li><li>Then sign in with the class code, username <b>${esc(x.username)}</b> and the PIN you chose.</li></ol>
+        <p>Write it down. From now on you sign in with <b>your username and PIN only</b>, on any phone. The class code was only for joining.</p>
+        <ol><li>Ask your teacher or supervisor to open the class in Hatua and tap <b>Approve</b>.</li><li>Then sign in with username <b>${esc(x.username)}</b> and the PIN you chose.</li></ol>
         <div class="row"><a class="btn primary" href="#/learners">Go to sign in</a></div></div>`;
     app.innerHTML = `
-      <nav class="crumbs"><a href="#/learners">Sign in</a> › Ask to join</nav>
-      <section class="hero small"><h1>Ask to join your class</h1><p>Use the class code from your teacher or supervisor. They approve you before you can sign in.</p></section>
+      <nav class="crumbs"><a href="#/learners">Sign in</a> › Create account</nav>
+      <section class="hero small"><h1>Create your learner account</h1><p>Use the class code from your teacher or supervisor. They approve your account, then you can sign in.</p></section>
       ${C.live ? '' : `<p class="note warn small">Test mode: Hatua is not connected to its server yet, so accounts are kept on this device only.</p>`}
       ${j.username && j.class ? sent(j) + '<p class="muted small center">Asking for a different class? Fill in the form below.</p>' : ''}
       <form class="card form" id="join" autocomplete="off">
@@ -474,25 +472,25 @@
         <label>Choose a 4-digit PIN<input name="pin" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" type="password" placeholder="4 digits"></label>
         <label>Type the PIN again<input name="pin2" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" type="password" placeholder="4 digits"></label>
         <p class="muted small">Pick a PIN that is easy for you to remember but hard to guess. Not 1234 or 0000, and not your birthday. Do not share it.</p>
-        <button class="btn primary" type="submit">Send request</button>
+        <button class="btn primary" type="submit">Create my account</button>
       </form>`;
     const f = $('#join');
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(f), pin = String(fd.get('pin')).trim();
       if (pin !== String(fd.get('pin2')).trim()) { toast('The two PINs are not the same. Type them again.', true); return; }
-      const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Sending…';
+      const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Creating…';
       let r;
       try { r = await C.rpc('hatua_join_class', { p_code: String(fd.get('code')).trim().toUpperCase(), p_name: String(fd.get('name')).trim().replace(/\s+/g, ' '), p_pin: pin }); }
       catch (err) { r = { error: err.offline ? 'offline' : 'x' }; }
-      btn.disabled = false; btn.textContent = 'Send request';
+      btn.disabled = false; btn.textContent = 'Create my account';
       if (!r || !r.username) {
         const why = { code: 'That class code was not found. Check it with your teacher.', closed: 'This class is not taking requests. Ask your teacher to add you.', name: 'Type your first and last name.', pin: 'The PIN must be 4 digits.', easy_pin: 'That PIN is too easy to guess. Choose a different one.', already: 'A request with this name is already waiting. Ask your teacher to approve it.', busy: 'Too many requests are waiting for this class. Ask your teacher to approve them first.', full: 'This class is full. Ask your teacher.', offline: 'No internet connection. Connect and try again.' };
         toast(why[r && r.error] || 'Could not send your request. Try again.', true); return;
       }
       const x = { username: r.username, class: r.class, code: r.class.code };
       try { localStorage.setItem(JOINED_KEY, JSON.stringify(x)); } catch (e2) { /* ignore */ }
-      app.innerHTML = `<nav class="crumbs"><a href="#/learners">Sign in</a> › Ask to join</nav>${sent(x)}`;
+      app.innerHTML = `<nav class="crumbs"><a href="#/learners">Sign in</a> › Create account</nav>${sent(x)}`;
       window.scrollTo(0, 0);
     });
   }
@@ -520,7 +518,7 @@
     const endCard = () => `<div class="card tasteend" id="tend">
         <h2>Your free taste is over</h2>
         <p>${st.ok.every(Boolean) ? 'Well done — you got both questions right!' : st.ok.some(Boolean) ? 'You got one of the two questions right.' : 'Keep going — every learner gets better with practice.'} With an account you can learn every subject — Maths, Science, English, Kiswahili, Social Studies, Pre-Technical, Agriculture, CRE and Creative Arts — practise without limits, take assessments with retries, and follow a daily study timetable.</p>
-        <ul class="ticks"><li><b>Learners:</b> get a class code from your teacher or supervisor, then <a href="#/join">ask to join</a> or <a href="#/learners">sign in</a>.</li><li><b>Teachers and supervisors:</b> <a href="#/teacher">create a free account</a>, make a class and add your learners.</li></ul>
+        <ul class="ticks"><li><b>Learners:</b> get a class code from your teacher or supervisor, then <a href="#/join">create your account</a> or <a href="#/learners">sign in</a>.</li><li><b>Teachers and supervisors:</b> <a href="#/teacher/signup">create a free account</a>, make a class and add your learners.</li></ul>
       </div>`;
     app.innerHTML = `
       <section class="hero small"><h1>Try Hatua</h1><p>Two maths questions. Show your working, then check. <b id="tleft">${leftText(st)}</b> for both questions together.</p></section>
@@ -735,17 +733,8 @@
       </div>
       ${triesCard(s)}`;
     const gb = $('#go'); if (gb) gb.addEventListener('click', () => {
-      const order = [];
-      const gens = [...t.gens.keys()];
-      const R = H.rng(seed32());
-      while (order.length < QPER) order.push(...R.shuffle(gens));
-      const used = new Set();
-      const items = order.slice(0, QPER).map((gi) => {
-        // new seed until this question differs from the others in the assessment (small fact banks can repeat)
-        let seed = seed32();
-        for (let k = 0; k < 25; k++) { const q = makeQ(t.id, gi, seed); if (!q || !used.has(q.q)) { if (q) used.add(q.q); break; } seed = seed32(); }
-        return { topicId: t.id, genIndex: gi, seed, answer: '', working: '', sketch: null };
-      });
+      // no question twice in one assessment (see H.pickAssessment)
+      const items = H.pickAssessment(t, seed32, QPER).map((x) => ({ topicId: t.id, genIndex: x.genIndex, seed: x.seed, answer: '', working: '', sketch: null }));
       runAssessment({ id: H.uuid(), kind: 'topic', topicId: t.id, title: t.sub + ' ' + t.title, grade: t.grade, items, started: Date.now() });
     });
     if (draft) $('#resume').addEventListener('click', () => runAssessment(draft));
@@ -1299,6 +1288,10 @@
   const whoTabs = (on) => `<nav class="seg tabs wide whotabs" aria-label="Sign in as">${[['learner', '#/learners', 'Learner'], ['teacher', '#/teacher', 'Teacher'], ['supervisor', '#/supervisor', 'Supervisor']].map(([k, h, l]) => `<a href="${h}" class="${k === on ? 'on' : ''}" ${k === on ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav>`;
   const modeNow = () => (location.hash === '#/supervisor' ? 'supervisor' : 'teacher');
   function supervisor() { return teacher('supervisor'); }
+  // open the account page on the "Create account" tab
+  let wantSignUp = false;
+  function teacherSignUp() { wantSignUp = true; return teacher('teacher'); }
+  function supervisorSignUp() { wantSignUp = true; return teacher('supervisor'); }
 
   // after signing in, a teacher or supervisor lands on their classes (the address changes too)
   function toWorkspace(mode) { if (location.hash === '#/teacher') teacher(mode); else location.hash = '#/teacher'; }
@@ -1334,6 +1327,7 @@
       $$('[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
       $('#tin').hidden = b.dataset.tab !== 'in'; $('#tup').hidden = b.dataset.tab === 'in';
     }));
+    if (wantSignUp) { wantSignUp = false; const up = $('[data-tab=up]'); if (up) up.click(); }
     const busy = (f, on, label) => { const b = $('button[type=submit]', f); b.disabled = on; b.textContent = label; };
     $('#tin').addEventListener('submit', async (e) => {
       e.preventDefault(); const f = e.target, fd = new FormData(f);
@@ -1448,7 +1442,7 @@
       <nav class="crumbs"><a href="#/teacher">My classes</a> › ${esc(r.class.name)}</nav>
       ${r.class.school ? '' : `<form class="card form note warn" id="setsch"><b>Add this class’s school.</b> Every learner must belong to a school, and it shows on their reports.<label>Learners’ school<input name="school" required minlength="2" maxlength="80" placeholder="e.g. Kilimani Junior School"></label><button class="btn primary" type="submit">Save school</button></form>`}
       <section class="card classhead"><div><span class="sub">Grade ${r.class.grade}${r.class.school ? ' · ' + esc(r.class.school) : ''}</span><h1>${esc(r.class.name)}</h1>
-        <p>Learners sign in at <b>${esc(SITE.replace(/^https?:\/\//, ''))}</b> with</p></div>
+        <p>Learners sign in at <b>${esc(SITE.replace(/^https?:\/\//, ''))}</b> with their <b>username and PIN</b>. New learners use this class code once, to create their account.</p></div>
         <div class="bigcode"><span>Class code</span><b>${esc(r.class.code)}</b></div>${QR ? `<img class="qr" src="${QR}" alt="QR code that opens Hatua" width="96" height="96">` : ''}</section>
       ${testNote()}
       ${(r.requests || []).length ? `<div class="card note warn" id="reqs"><div class="row between nomargin"><h2>Asking to join (${r.requests.length})</h2>${r.requests.length > 1 ? '<button class="btn" id="okall" type="button">Approve all</button>' : ''}</div>
@@ -1478,7 +1472,7 @@
         ${L.length ? `<table class="tbl"><thead><tr><th>Name</th><th>Username</th><th></th></tr></thead><tbody>${L.map((l) => `<tr><td>${esc(l.name)}${l.locked ? ' <small class="pill r">locked</small>' : ''}</td><td><code>${esc(l.username)}</code></td><td><button class="linkbtn pin" data-id="${esc(l.id)}" type="button">New PIN</button> · <button class="linkbtn rm" data-id="${esc(l.id)}" type="button">Remove</button></td></tr>`).join('')}</tbody></table>` : ''}
         <form class="form" id="addl"><label>Add learners <small>(one full name per line)</small><textarea name="names" rows="4" maxlength="4000" placeholder="Achieng Wanjiru&#10;Brian Otieno&#10;Faith Chebet"></textarea></label><button class="btn primary" type="submit">Add learners</button></form>
         <div id="slips"></div>
-        <div class="joinset"><p><b>Learners asking to join:</b> ${r.class.join_open === false ? 'off. Only you can add learners.' : 'on. Learners with the class code can ask to join, and you approve each one.'}</p><button class="btn ghost" id="jtog" type="button">${r.class.join_open === false ? 'Let learners ask to join' : 'Stop requests'}</button></div></div>
+        <div class="joinset"><p><b>Learners asking to join:</b> ${r.class.join_open === false ? 'off. Only you can add learners.' : 'on. Learners with the class code can create an account in this class, and you approve each one.'}</p><button class="btn ghost" id="jtog" type="button">${r.class.join_open === false ? 'Let learners ask to join' : 'Stop requests'}</button></div></div>
       <details class="card"><summary>Delete this class</summary><p>This removes the class, all its learners and all their assessments. It cannot be undone.</p><button class="btn" id="delc" type="button">Delete ${esc(r.class.name)}</button></details>`;
     const f = $('#flt'); if (f) f.addEventListener('change', () => { sessionStorage.setItem('hatua.tfilter.' + cid, f.value); teacherClass(cid); });
     const ss = $('#setsch'); if (ss) ss.addEventListener('submit', async (e) => {
@@ -1594,7 +1588,7 @@
   function showSlips(cls, made, title) {
     const box = $('#slips');
     box.innerHTML = `<div class="note warn"><b>${esc(title)}: write these down or print them now.</b> PINs are not shown again (you can always give a new PIN).</div>
-      <div class="slipsheet">${made.map((m) => `<div class="slip"><b>${esc(m.name)}</b><span>Website: ${esc(SITE.replace(/^https?:\/\//, ''))}</span><span>Class code: <code>${esc(cls.code)}</code></span><span>Username: <code>${esc(m.username)}</code></span><span>PIN: <code>${esc(m.pin)}</code></span></div>`).join('')}</div>
+      <div class="slipsheet">${made.map((m) => `<div class="slip"><b>${esc(m.name)}</b><span>Website: ${esc(SITE.replace(/^https?:\/\//, ''))}</span><span>Username: <code>${esc(m.username)}</code></span><span>PIN: <code>${esc(m.pin)}</code></span></div>`).join('')}</div>
       <div class="row"><button class="btn primary" id="prslips" type="button">Print login slips</button><button class="btn ghost" type="button" id="doneslips">Done</button></div>`;
     $('#prslips').addEventListener('click', () => { document.body.classList.add('printslips'); window.print(); setTimeout(() => document.body.classList.remove('printslips'), 500); });
     $('#doneslips').addEventListener('click', () => teacherClass(location.hash.split('/').pop()));
@@ -1732,7 +1726,7 @@
       ${QR ? `<h2>Open Hatua on a phone</h2><p>Scan this code with the phone camera:</p><img class="qr big" src="${QR}" alt="QR code that opens ${esc(SITE.replace(/^https?:\/\//, ''))}" width="180" height="180">` : ''}
       <h2>Privacy</h2>
       <h3>Trying Hatua without an account</h3><ul><li>Anyone can try two maths questions with three chances to answer. Nothing typed there leaves the device, and no name is asked for.</li><li>Everything else needs a learner account from a teacher or supervisor.</li></ul>
-      <h3>Signing in with a class code</h3><ul><li>Your teacher creates your account. Hatua stores only your name, your username, your class and your assessment work (answers, working and sketches). There is no email address, phone number or photo.</li><li>Only <b>your teacher</b> can see your work. Your PIN is stored scrambled, so nobody can read it, not even the teacher.</li><li>When you sign out on a shared phone, your work is removed from that phone. It stays safe for your teacher.</li><li>Your teacher can delete your account and all your work at any time.</li></ul>
+      <h3>Learner accounts</h3><ul><li>Your teacher creates your account, or you create it with your class code and your teacher approves it. You then sign in with your username and PIN. Hatua stores only your name, your username, your class and your assessment work (answers, working and sketches). There is no email address, phone number or photo.</li><li>Only <b>your teacher</b> can see your work. Your PIN is stored scrambled, so nobody can read it, not even the teacher.</li><li>When you sign out on a shared phone, your work is removed from that phone. It stays safe for your teacher.</li><li>Your teacher can delete your account and all your work at any time.</li></ul>
       <h3>Teachers and supervisors</h3><ul><li>Teacher and supervisor accounts store a name, an optional school or organisation, an email and a password (stored scrambled by the sign-in service). Both have the same powers, and each sees only their own classes.</li><li>Every class records the learners’ school.</li><li>Learners are children, so teachers and supervisors must only add learners whose school or parents have agreed.</li></ul>
       <h2>Limits</h2><ul><li>Constructions are done with real instruments on paper; Hatua checks your measurements (within a tolerance) and keeps your sketch for your teacher.</li><li>The mobile money and postal tables are samples for practice, not real tariffs.</li><li>Hatua is independent and is not an official KICD or KNEC product.</li></ul>
       <p class="muted small">Version ${APPV}</p></article>`;

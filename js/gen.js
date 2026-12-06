@@ -137,5 +137,28 @@
     for (let i = 0; i < rows.length; i += 4) { const part = rows.slice(i, i + 4); gens.push((r) => fact(r, part)); }
     H.addTopic(Object.assign({}, t, { gens: gens.concat(extra || []) }));
   };
+  /** Pick n questions for a topic assessment: every generator is used in turn (so the whole topic is covered),
+      and no question text appears twice. If a generator has no new question left, another generator of the
+      topic is tried. A repeat is kept only when the whole topic has fewer than n different questions.
+      Returns [{ genIndex, seed }]. */
+  H.pickAssessment = (t, newSeed, n) => {
+    const gens = [...t.gens.keys()], R = H.rng(newSeed()), order = [];
+    while (order.length < n) order.push(...R.shuffle(gens));
+    const used = new Set(), out = [];
+    const textOf = (gi, seed) => { const q = t.gens[gi](H.rng(seed)); return q && q.q; };
+    for (const first of order.slice(0, n)) {
+      let got = null, fallback = null;
+      for (const gi of [first].concat(R.shuffle(gens.filter((g) => g !== first)))) {
+        for (let k = 0; k < 60 && !got; k++) {
+          const seed = newSeed(), q = textOf(gi, seed);
+          if (!fallback) fallback = { genIndex: gi, seed };
+          if (q != null && !used.has(q)) { used.add(q); got = { genIndex: gi, seed }; }
+        }
+        if (got) break;
+      }
+      out.push(got || fallback);
+    }
+    return out;
+  };
   H.subjectOf = (id) => H.SUBJECTS.find((x) => x.id === id) || H.SUBJECTS[0];
 })(typeof window !== 'undefined' ? window : globalThis);

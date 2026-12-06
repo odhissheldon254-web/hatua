@@ -8,11 +8,11 @@ select hatua_teacher_upsert('Mwalimu A', 'Test School');
 insert into v select 'class', (hatua_create_class('7 Blue', 7, 'Test Junior School')->>'id');
 do $$ declare r json; begin
   r := hatua_add_learner((select val from v where k='class')::uuid, 'Achieng Wanjiru');
-  assert r->>'username' = 'achieng', 'username ' || r::text;
+  assert r->>'username' ~ '^achieng[0-9]{2}$', 'username ' || r::text;
   assert r->>'pin' ~ '^[0-9]{4}$', 'pin ' || r::text;
-  insert into v values ('pin', r->>'pin'), ('lid', r->>'id');
+  insert into v values ('pin', r->>'pin'), ('lid', r->>'id'), ('user', r->>'username');
   r := hatua_add_learner((select val from v where k='class')::uuid, 'Achieng Otieno');
-  assert r->>'username' = 'achieng2', 'dup username ' || r::text;
+  assert r->>'username' ~ '^achieng[0-9]{2}$' and r->>'username' <> (select val from v where k='user'), 'second Achieng gets a different username ' || r::text;
   assert hatua_create_class('X', 9, 'S')->>'error' = 'grade';
   assert hatua_create_class('X', 7)->>'error' = 'school', 'class without a school';
   assert hatua_create_class('X', 7, '  ')->>'error' = 'school', 'blank school';
@@ -70,20 +70,26 @@ end $$;
 do $$ declare r json; code text := (select val from v where k='code'); pin text := (select val from v where k='pin'); bad text; i int; begin
   bad := lpad(((pin::int + 1) % 10000)::text, 4, '0');
   assert hatua_learner_login(code, 'nobody', pin)->>'error' = 'wrong';
-  for i in 1..4 loop assert hatua_learner_login(code, 'achieng', bad)->>'error' = 'wrong', 'wrong pin accepted'; end loop;
-  r := hatua_learner_login(lower(code), ' Achieng ', pin);  -- case/space tolerant; resets fails
+  for i in 1..4 loop assert hatua_learner_login(code, (select val from v where k='user'), bad)->>'error' = 'wrong', 'wrong pin accepted'; end loop;
+  r := hatua_learner_login(lower(code), ' ' || upper((select val from v where k='user')) || ' ', pin);  -- case/space tolerant; resets fails
   assert r->>'token' is not null, 'login failed ' || r::text;
   assert r->'class'->>'school' = 'Test Junior School', 'learner gets the class school ' || r::text;
-  for i in 1..5 loop perform hatua_learner_login(code, 'achieng', bad); end loop;
-  r := hatua_learner_login(code, 'achieng', pin);
+  for i in 1..5 loop perform hatua_learner_login(code, (select val from v where k='user'), bad); end loop;
+  r := hatua_learner_login(code, (select val from v where k='user'), pin);
   assert r->>'error' = 'locked', 'not locked after 5 fails: ' || r::text;
 end $$;
 reset role;
 update hatua_learners set locked_until = now() - interval '1 second';  -- time passes
 set role anon;
 do $$ declare r json; tok text; i int; id uuid; begin
-  r := hatua_learner_login((select val from v where k='code'), 'achieng', (select val from v where k='pin'));
+  r := hatua_learner_login((select val from v where k='code'), (select val from v where k='user'), (select val from v where k='pin'));
   tok := r->>'token'; assert tok is not null, 'login after lock expiry ' || r::text;
+  -- v8: username + PIN only, no class code
+  r := hatua_learner_login('', ' ' || upper((select val from v where k='user')), (select val from v where k='pin'));
+  assert r->>'token' is not null and r->'class'->>'code' = (select val from v where k='code'), 'sign in without class code ' || r::text;
+  assert hatua_learner_login(null, (select val from v where k='user'), lpad((((select val from v where k='pin')::int + 1) % 10000)::text, 4, '0'))->>'error' = 'wrong', 'no code + wrong PIN refused';
+  assert hatua_learner_login('', 'nobody99', '2580')->>'error' = 'wrong', 'unknown username refused';
+  perform hatua_learner_login('', (select val from v where k='user'), (select val from v where k='pin'));  -- reset fails after the wrong try
   assert hatua_submit_attempt('forged', gen_random_uuid(), 'g7-whole', 'topic', 'T', '[{"a":1}]', 8, 8)->>'error' = 'session', 'forged token';
   -- six attempts allowed, seventh refused
   for i in 1..6 loop
@@ -200,18 +206,19 @@ do $$ declare r json; code text := (select val from v where k='code'); begin
   assert hatua_join_class(code, 'Brian Otieno', '7777')->>'error' = 'easy_pin', '7777 refused';
   assert hatua_join_class(code, 'Brian Otieno', '6543')->>'error' = 'easy_pin', '6543 refused';
   r := hatua_join_class(lower(code), '  Brian   Otieno ', '2580');
-  assert r->>'username' = 'brian' and r->'class'->>'name' = '7 Blue', 'join ' || r::text;
+  assert r->>'username' ~ '^brian[0-9]{2}$' and r->'class'->>'name' = '7 Blue', 'join ' || r::text;
+  insert into v values ('buser', r->>'username');
   assert hatua_join_class(code, 'brian otieno', '2581')->>'error' = 'already', 'same name twice';
-  assert hatua_learner_login(code, 'brian', '0000')->>'error' = 'wrong', 'pending + wrong pin says wrong';
-  assert hatua_learner_login(code, 'brian', '2580')->>'error' = 'pending', 'pending learner cannot sign in';
+  assert hatua_learner_login(code, (select val from v where k='buser'), '0000')->>'error' = 'wrong', 'pending + wrong pin says wrong';
+  assert hatua_learner_login(code, (select val from v where k='buser'), '2580')->>'error' = 'pending', 'pending learner cannot sign in';
   begin perform hatua_approve_learner(gen_random_uuid()); raise exception 'anon approved'; exception when insufficient_privilege then null; end;
   begin perform hatua_new_username(gen_random_uuid(), 'x'); raise exception 'anon called username helper'; exception when insufficient_privilege then null; end;
 end $$;
 reset role;
-do $$ begin assert (select count(*) from hatua_sessions s join hatua_learners l on l.id = s.learner_id where l.username = 'brian') = 0, 'pending learner got a session'; end $$;
+do $$ begin assert (select count(*) from hatua_sessions s join hatua_learners l on l.id = s.learner_id where l.username = (select val from v where k='buser')) = 0, 'pending learner got a session'; end $$;
 set role authenticated; select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', false);
 do $$ declare b uuid; begin
-  reset role; select id into b from hatua_learners where username = 'brian'; set role authenticated;
+  reset role; select id into b from hatua_learners where username = (select val from v where k='buser'); set role authenticated;
   assert hatua_approve_learner(b)->>'error' = 'denied', 'B approved A''s learner';
   assert hatua_set_class_join((select val from v where k='class')::uuid, false)->>'error' = 'denied', 'B closed A''s class';
 end $$;
@@ -219,19 +226,19 @@ select set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111
 do $$ declare d json; h json; b uuid; begin
   d := hatua_class_detail((select val from v where k='class')::uuid);
   assert json_array_length(d->'requests') = 1 and d->'requests'->0->>'name' = 'Brian Otieno', 'request listed ' || (d->'requests')::text;
-  assert not exists (select 1 from json_array_elements(d->'learners') l where l->>'username' = 'brian'), 'pending not among learners';
+  assert not exists (select 1 from json_array_elements(d->'learners') l where l->>'username' = (select val from v where k='buser')), 'pending not among learners';
   assert (d->'class'->>'join_open')::boolean, 'joining open by default';
   h := hatua_teacher_home();
   assert (select (c->>'waiting')::int from json_array_elements(h->'classes') c where c->>'id' = (select val from v where k='class')) = 1, 'waiting count ' || h::text;
   b := (d->'requests'->0->>'id')::uuid;
   assert hatua_approve_learner(b)->>'ok' = 'true', 'approve';
   d := hatua_class_detail((select val from v where k='class')::uuid);
-  assert json_array_length(d->'requests') = 0 and exists (select 1 from json_array_elements(d->'learners') l where l->>'username' = 'brian'), 'approved learner listed';
+  assert json_array_length(d->'requests') = 0 and exists (select 1 from json_array_elements(d->'learners') l where l->>'username' = (select val from v where k='buser')), 'approved learner listed';
   assert hatua_set_class_join((select val from v where k='class')::uuid, false)->>'ok' = 'true', 'close joining';
 end $$;
 reset role; set role anon;
 do $$ declare code text := (select val from v where k='code'); begin
-  assert hatua_learner_login(code, 'brian', '2580')->>'token' is not null, 'approved learner signs in with own PIN';
+  assert hatua_learner_login(code, (select val from v where k='buser'), '2580')->>'token' is not null, 'approved learner signs in with own PIN';
   assert hatua_join_class(code, 'Faith Chebet', '2580')->>'error' = 'closed', 'closed class refuses requests';
 end $$;
 reset role; set role authenticated; select set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', false);
@@ -244,6 +251,21 @@ end $$;
 reset role;
 delete from hatua_learners where status = 'pending';
 set role authenticated;
+
+-- Older usernames that exist in two classes: without a class code Hatua asks for it
+reset role;
+insert into hatua_learners (class_id, display_name, username, pin_hash)
+  select c.id, 'Old Wanjiku', 'wanjiku', extensions.crypt('4826', extensions.gen_salt('bf', 8)) from hatua_classes c order by c.created_at limit 2;
+do $$ begin
+  assert (select count(*) from hatua_learners where username = 'wanjiku') = 2, 'two legacy learners';
+  assert hatua_new_username(gen_random_uuid(), 'Wanjiku Kamau') ~ '^wanjiku[0-9]{2}$', 'new usernames always get digits';
+end $$;
+set role anon;
+do $$ begin
+  assert hatua_learner_login('', 'wanjiku', '4826')->>'error' = 'need_code', 'duplicate username asks for the class code';
+  assert hatua_learner_login((select val from v where k='code'), 'wanjiku', '4826')->>'token' is not null, 'with the class code it works';
+end $$;
+reset role; delete from hatua_learners where username = 'wanjiku'; set role authenticated;
 
 -- Reset PIN logs the learner out; delete learner removes their attempts
 select set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', false);

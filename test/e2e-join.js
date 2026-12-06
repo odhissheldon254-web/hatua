@@ -42,13 +42,14 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   await fill(code.toLowerCase(), 'Brian  Otieno', '2580');
   await page.waitForSelector('.joined');
   const sent = (await page.textContent('.joined')).replace(/\s+/g, ' ');
-  assert(sent.includes('Request sent') && sent.includes('7 Blue') && /username is brian/.test(sent), 'request sent; username brian shown');
+  const buser = (/username is (brian\d{2})/.exec(sent) || [])[1];
+  assert(sent.includes('Account created') && sent.includes('7 Blue') && buser, 'account created; username shown: ' + buser);
+  assert(sent.includes('username and PIN only'), 'learner is told the class code was only for joining');
   await shot('k2-request-sent');
 
   console.log('Before approval the learner cannot sign in');
   await page.click('.joined a.btn[href="#/learners"]'); await page.waitForSelector('#lin');
-  assert((await page.inputValue('#lin [name=code]')) === code && (await page.inputValue('#lin [name=user]')) === 'brian', 'sign-in form is filled in with class code and username');
-  assert((await page.textContent('.clsline')).includes('7 Blue') && !(await page.isVisible('#lin [name=code]')), 'the class is remembered: only username and PIN to type');
+  assert((await page.inputValue('#lin [name=user]')) === buser && !(await page.isVisible('#lin [name=code]')), 'sign-in form: username filled in, no class code asked');
   await page.fill('#lin [name=pin]', '2580'); await page.click('#lin button[type=submit]');
   assert((await toast()).includes('not approved you yet'), 'pending learner is told to wait for approval');
   await go('#/plan');
@@ -91,19 +92,22 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   await fill(code, 'Kevin Mwangi', '4826');
   assert((await toast()).includes('not taking requests'), 'closed class refuses');
   await go('#/learners');
-  await page.fill('#lin [name=user]', 'brian'); await page.fill('#lin [name=pin]', '2580');
+  await page.fill('#lin [name=user]', buser); await page.fill('#lin [name=pin]', '2580');
   await page.click('#lin button[type=submit]'); await page.waitForSelector('#pf');
   assert((await page.textContent('main')).includes('Subjects I am doing'), 'approved learner signs in and makes a study plan');
   assert(!(await page.evaluate(() => localStorage.getItem('hatua.joined'))), 'the saved join details are cleared after sign-in');
   await shot('k5-approved-signs-in');
 
-  console.log('Next time on this phone: only username and PIN, then straight to Today');
+  console.log('On a NEW phone: only username and PIN, then straight to Today');
   await page.click('#pf button[type=submit]'); await page.waitForSelector('.ttcard');
   await go('#/t/g7-fractions/practice'); await page.waitForSelector('.qcard');
   await go('#/learners'); await page.click('#lout'); await yes(); await page.waitForSelector('#lin');
-  assert((await page.textContent('.clsline')).includes('7 Blue'), 'after signing out the phone still remembers the class');
+  await page.evaluate(() => Object.keys(localStorage).filter((k) => k !== 'hatua.demo-server.v1' && !/^hatua\.last\./.test(k)).forEach((k) => localStorage.removeItem(k)));
+  await go('#/learners');
+  assert(!(await page.isVisible('#lin [name=code]')) && (await page.inputValue('#lin [name=user]')) === '', 'a fresh phone asks only for username and PIN');
+
   assert((await page.textContent('#who')) === 'Sign in', 'signed out: header says Sign in');
-  await page.fill('#lin [name=user]', 'brian'); await page.fill('#lin [name=pin]', '2580');
+  await page.fill('#lin [name=user]', buser); await page.fill('#lin [name=pin]', '2580');
   await page.click('#lin button[type=submit]'); await page.waitForSelector('.ttcard');
   assert((await page.evaluate(() => location.hash)) === '#/plan', 'sign-in opens Today (my plan)');
   const cont = (await page.textContent('.card.continue')).replace(/\s+/g, ' ');
@@ -114,6 +118,24 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   await page.click('.card.subj[data-sj=sci]'); await page.waitForSelector('.card.topic');
   assert((await page.textContent('.crumbs')).includes('My subjects'), 'Science topics page links back to My subjects');
   await shot('k8-science-topics');
+
+  console.log('An older username used in two classes: Hatua asks for the class code once');
+  await go('#/learners'); await page.click('#lout'); await yes(); await page.waitForSelector('#lin');
+  const code2 = await page.evaluate(async () => {
+    const k = 'hatua.demo-server.v1', d = JSON.parse(localStorage.getItem(k));
+    const src = d.learners.find((l) => l.status !== 'pending');
+    const c2 = { id: 'c2-' + Date.now(), teacher_id: 'x', name: '8 Red', grade: 8, code: 'OLD222', school: 'Old School' };
+    d.classes.push(c2);
+    for (const cid of [src.class_id, c2.id]) d.learners.push(Object.assign({}, src, { id: 'old-' + cid, class_id: cid, username: 'wanjiku', name: 'Old Wanjiku', status: 'active', fails: 0, locked: 0 }));
+    localStorage.setItem(k, JSON.stringify(d));
+    return d.classes.find((c) => c.id === src.class_id).code;
+  });
+  await page.fill('#lin [name=user]', 'wanjiku'); await page.fill('#lin [name=pin]', '2580'); await page.click('#lin button[type=submit]');
+  assert((await toast()).includes('Type your class code'), 'duplicate username: asked for the class code');
+  assert(await page.isVisible('#lin [name=code]'), 'class code box appears');
+  await page.fill('#lin [name=code]', code2); await page.click('#lin button[type=submit]');
+  await page.waitForFunction(() => !!localStorage.getItem('hatua.lsess'));
+  assert(true, 'with the class code the older learner signs in');
 
   assert(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close();

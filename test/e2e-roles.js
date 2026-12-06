@@ -44,11 +44,11 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   assert(await page.isVisible('#rules'), 'supervisor has daily rules like a teacher');
   await page.fill('#addl textarea', 'Achieng Wanjiru'); await page.click('#addl button[type=submit]'); await page.waitForSelector('.slip');
   const pin = (await page.textContent('.slip')).match(/PIN: (\d{4})/)[1];
+  const user = (await page.textContent('.slip')).match(/Username: ([a-z]+\d+)/)[1];
 
   console.log('Learner gets the school from the class');
   await go('#/learners');
-  if (await page.$('#chcls')) await page.click('#chcls');
-  await page.fill('#lin [name=code]', code); await page.fill('#lin [name=user]', 'achieng'); await page.fill('#lin [name=pin]', pin);
+  await page.fill('#lin [name=user]', user); await page.fill('#lin [name=pin]', pin);
   await page.click('#lin button[type=submit]'); await page.waitForSelector('#pf');
   const prof = await page.evaluate(() => JSON.parse(localStorage.getItem('hatua.v1')).profiles.find((p) => p.acct));
   assert(prof.school === 'Kilimani Junior School', 'learner profile school = class school');

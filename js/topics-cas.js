@@ -32,6 +32,12 @@
     ['Which is a benefit of taking part in CAS?', 'Physical fitness and self-expression', ['Laziness', 'Isolation', 'Poor health'], 'CAS develops body and mind.'],
     ['A person who designs dance movements is a…', 'choreographer', ['sculptor', 'referee', 'curator'], 'Choreography is the art of dance design.'],
     ['How does CAS help to preserve culture?', 'Through folk songs, dances and crafts passed on to the young', ['By banning traditional dances', 'By replacing all songs with foreign ones', 'By ignoring crafts'], 'Arts carry heritage.'],
+    ['Athletics and swimming belong to which component of CAS?', 'Sports and physical education', ['Visual arts', 'Performing arts', 'Crafts'], 'Games, athletics and swimming are sports and physical education.'],
+    ['Drama and storytelling belong to which component of CAS?', 'Performing arts', ['Visual arts', 'Sports and physical education', 'Sculpture'], 'They are performed for an audience.'],
+    ['Which career is linked to visual arts?', 'Graphic designer', ['Referee', 'Physiotherapist', 'Choreographer'], 'Graphic designers create pictures and layouts that are seen.'],
+    ['A person who controls a football match and applies the rules is a…', 'referee', ['curator', 'choreographer', 'music producer'], 'Referees make sure the rules of the game are followed.'],
+    ['Which is a benefit of team sports in CAS?', 'Teamwork and discipline', ['Selfishness', 'Poor time keeping', 'Fighting with team-mates'], 'Team games teach players to work together and follow rules.'],
+    ['How can CAS help a person earn an income?', 'By selling crafts, performing or coaching for pay', ['By skipping training', 'By copying other people\'s work without permission', 'By avoiding practice'], 'Talents in the arts and sports can become careers and businesses.'],
   ]);
 
   T(7, 'g7cas-art', 'Creating and Performing', '2.1, 2.3, 2.10', 'Drawing, Painting, Sculpture and Bead Work', `

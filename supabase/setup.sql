@@ -5,7 +5,8 @@
 --     the same powers: each sees only their own classes, learners and attempts.
 --   • Learners have no email. A teacher creates them, or a learner asks to join
 --     with the class code and waits until a teacher approves them (v7). They sign
---     in with the class code + username + 4-digit PIN and get a session token.
+--     in with username + 4-digit PIN (the class code is needed only to join a class)
+--     and get a session token.
 --     After 5 wrong PINs the learner is locked for 15 minutes.
 --   • Each assessment allows 6 attempts: the first mark + up to 5 retries.
 --     The database enforces this, so it cannot be bypassed from the browser.
@@ -93,6 +94,8 @@ create index if not exists hatua_practice_learner_day on public.hatua_practice (
 alter table public.hatua_learners add column if not exists status text not null default 'active' check (status in ('active', 'pending'));
 alter table public.hatua_learners add column if not exists asked_at timestamptz;
 alter table public.hatua_classes add column if not exists join_open boolean not null default true;
+-- sign in with username + PIN only (v8): usernames are looked up across all classes
+create index if not exists hatua_learners_username on public.hatua_learners (username);
 
 alter table public.hatua_teachers enable row level security;
 alter table public.hatua_classes  enable row level security;
@@ -127,16 +130,20 @@ language sql volatile security definer set search_path = public, extensions as $
   select lpad(((('x' || encode(gen_random_bytes(4), 'hex'))::bit(32)::bigint % 10000))::text, 4, '0');
 $$;
 
--- a free username in a class from the learner's first name: achieng, achieng2, …
+-- a username that is free in ALL of Hatua (v8), so learners sign in with username + PIN only:
+-- first name + 2 random digits (achieng47), or 3 digits if many are taken. The digits make usernames hard to guess.
 create or replace function public.hatua_new_username(p_class uuid, p_name text) returns text
-language plpgsql volatile security definer set search_path = public as $$
-declare v_base text; v_user text; n int := 1;
+language plpgsql volatile security definer set search_path = public, extensions as $$
+declare v_base text; v_user text; i int := 0;
 begin
   v_base := left(regexp_replace(lower(split_part(p_name, ' ', 1)), '[^a-z]', '', 'g'), 12);
   if v_base = '' then v_base := 'learner'; end if;
-  v_user := v_base;
-  while exists (select 1 from public.hatua_learners where class_id = p_class and username = v_user) loop
-    n := n + 1; v_user := v_base || n;
+  loop
+    i := i + 1;
+    v_user := v_base || case when i <= 60 then (10 + (('x' || encode(gen_random_bytes(2), 'hex'))::bit(16)::int % 90))::text
+                             else (100 + (('x' || encode(gen_random_bytes(2), 'hex'))::bit(16)::int % 900))::text end;
+    exit when not exists (select 1 from public.hatua_learners where username = v_user);
+    if i > 2000 then raise exception 'no free username for %', v_base; end if;
   end loop;
   return v_user;
 end $$;
@@ -365,11 +372,21 @@ end $$;
 
 create or replace function public.hatua_learner_login(p_code text, p_username text, p_pin text) returns json
 language plpgsql security definer set search_path = public, extensions as $$
-declare l record; v_token text;
+declare l record; v_token text; v_n int;
 begin
-  select ln.*, c.name as cname, c.grade, c.code, c.school into l
-  from public.hatua_learners ln join public.hatua_classes c on c.id = ln.class_id
-  where c.code = upper(trim(coalesce(p_code, ''))) and ln.username = lower(trim(coalesce(p_username, '')));
+  -- v8: the class code is optional. Without it the username must belong to exactly one learner
+  -- (usernames made since v8 are unique everywhere; an older duplicate asks for the class code).
+  if trim(coalesce(p_code, '')) = '' then
+    select count(*) into v_n from public.hatua_learners where username = lower(trim(coalesce(p_username, '')));
+    if v_n > 1 then return json_build_object('error', 'need_code'); end if;
+    select ln.*, c.name as cname, c.grade, c.code, c.school into l
+    from public.hatua_learners ln join public.hatua_classes c on c.id = ln.class_id
+    where ln.username = lower(trim(coalesce(p_username, '')));
+  else
+    select ln.*, c.name as cname, c.grade, c.code, c.school into l
+    from public.hatua_learners ln join public.hatua_classes c on c.id = ln.class_id
+    where c.code = upper(trim(coalesce(p_code, ''))) and ln.username = lower(trim(coalesce(p_username, '')));
+  end if;
   if l.id is null then return json_build_object('error', 'wrong'); end if;
   if l.locked_until is not null and l.locked_until > now() then
     return json_build_object('error', 'locked', 'minutes', ceil(extract(epoch from l.locked_until - now()) / 60));

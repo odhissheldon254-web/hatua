@@ -33,14 +33,16 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   const slips = await page.$$eval('.slip', (els) => els.map((e) => e.innerText));
   assert(slips.length === 3, '3 login slips shown');
   const pin = /PIN:\s*(\d{4})/.exec(slips[0])[1];
-  assert(/Username:\s*achieng\b/.test(slips[0]) && /Username:\s*achieng2\b/.test(slips[2]), 'usernames achieng / achieng2');
+  const users = slips.map((x) => /Username:\s*([a-z]+\d+)/.exec(x)[1]);
+  assert(/^achieng\d{2}$/.test(users[0]) && /^brian\d{2}$/.test(users[1]) && /^achieng\d{2}$/.test(users[2]) && users[0] !== users[2], 'usernames are first name + digits, all different: ' + users.join(', '));
+  assert(!slips[0].includes('Class code'), 'slips show username and PIN only, no class code');
   await shot('01-teacher-slips');
 
   console.log('Learner: wrong PIN, then signs in');
   await go('#/learners');
   const bad = String((Number(pin) + 1) % 10000).padStart(4, '0');
-  if (await page.$('#chcls')) await page.click('#chcls');
-  await page.fill('#lin [name=code]', code); await page.fill('#lin [name=user]', 'achieng'); await page.fill('#lin [name=pin]', bad);
+  assert(!(await page.isVisible('#lin [name=code]')), 'sign-in asks only for username and PIN');
+  await page.fill('#lin [name=user]', users[0]); await page.fill('#lin [name=pin]', bad);
   await page.click('#lin button[type=submit]'); await page.waitForSelector('.toast.bad');
   assert((await page.textContent('.toast.bad')).includes('not right'), 'wrong PIN refused');
   await page.fill('#lin [name=pin]', pin); await page.click('#lin button[type=submit]');
@@ -126,8 +128,8 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   await page.click('#lout'); await page.click('.mbox [data-v="1"]'); await page.waitForSelector('#lin');
   const left = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('hatua.v1')).attempts).filter((k) => k.startsWith('acct-')).length);
   assert(left === 0, 'signed out: learner copy removed from this phone');
-  for (let k = 0; k < 5; k++) await page.evaluate(async (c) => H.cloud.rpc('hatua_learner_login', { p_code: c, p_username: 'brian', p_pin: '0000' }), code);
-  const locked = await page.evaluate(async (c) => H.cloud.rpc('hatua_learner_login', { p_code: c, p_username: 'brian', p_pin: '0000' }), code);
+  for (let k = 0; k < 5; k++) await page.evaluate(async ([c, u]) => H.cloud.rpc('hatua_learner_login', { p_code: c, p_username: u, p_pin: '0000' }), [code, users[1]]);
+  const locked = await page.evaluate(async ([c, u]) => H.cloud.rpc('hatua_learner_login', { p_code: c, p_username: u, p_pin: '0000' }), [code, users[1]]);
   assert(locked.error === 'locked' || locked.error === 'wrong', 'after 5 wrong PINs: ' + locked.error);
 
   console.log('Practice with Play the steps');

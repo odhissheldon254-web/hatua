@@ -12,8 +12,7 @@ module.exports = async function signInLearner(page, BASE, opts = {}) {
     await H.cloud.teacher.signOut();
     return { code: c.code, username: l.username, pin: l.pin };
   }, [name, grade]);
-  if (await page.$('#chcls')) await page.click('#chcls');
-  await page.fill('#lin [name=code]', r.code); await page.fill('#lin [name=user]', r.username); await page.fill('#lin [name=pin]', r.pin);
+  await page.fill('#lin [name=user]', r.username); await page.fill('#lin [name=pin]', r.pin);
   await page.click('#lin button[type=submit]');
   await page.waitForSelector('#pf');
   if (opts.plan !== false) { await page.click('#pf button[type=submit]'); await page.waitForSelector('.ttcard'); }

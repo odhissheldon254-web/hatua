@@ -19,6 +19,11 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   await go('#/');
   assert(await page.isVisible('.grid.roles') && !(await page.$('.card.topic')), '#/ → welcome page with Learner · Teacher · Supervisor, no topics');
   assert((await page.textContent('#who')) === 'Sign in' && (await page.$$eval('.nav a', (a) => a.filter((x) => !x.hidden).length)) === 0, 'signed out: header shows only “Sign in”');
+  assert((await page.$$eval('.card.role a', (a) => a.map((x) => x.textContent + '>' + x.getAttribute('href')).join(' '))) === 'Sign in>#/learners Create account>#/join Sign in>#/teacher Create account>#/teacher/signup Sign in>#/supervisor Create account>#/supervisor/signup', 'each role has Sign in and Create account');
+  await go('#/teacher/signup');
+  assert(await page.isVisible('#tup') && (await page.textContent('[data-tab=up]')).includes('teacher'), 'Teacher “Create account” opens the teacher sign-up form');
+  await go('#/supervisor/signup');
+  assert(await page.isVisible('#tup') && (await page.textContent('[data-tab=up]')).includes('supervisor'), 'Supervisor “Create account” opens the supervisor sign-up form');
   for (const h of ['#/learners', '#/t/g7-whole/practice', '#/t/g7-whole/assess', '#/test/7', '#/plan', '#/progress']) {
     await go(h);
     assert(await page.isVisible('#lin'), h + ' → sign-in page');
@@ -53,7 +58,7 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   await page.waitForSelector('#tend');
   assert((await left()).includes('No chances left'), 'no chances left');
   assert((await page.textContent('#tend')).includes('one of the two'), 'end card counts 1 of 2 right');
-  assert(await page.isVisible('#tend a[href="#/teacher"]') && await page.isVisible('#tend a[href="#/learners"]'), 'end card links to sign-in and teacher sign-up');
+  assert(await page.isVisible('#tend a[href="#/teacher/signup"]') && await page.isVisible('#tend a[href="#/learners"]'), 'end card links to sign-in and teacher sign-up');
   assert(!(await page.isVisible('.chk')), 'no more Check buttons');
   await page.screenshot({ path: `${SHOTS}/t2-taste-over.png`, fullPage: true });
   await go('#/try');

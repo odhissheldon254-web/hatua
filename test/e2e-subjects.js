@@ -61,7 +61,9 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
     await go('#/t/' + tid);
     assert(await page.isVisible('a.btn:has-text("Take the assessment")'), 'the lesson ends with “Take the assessment”');
     await shot('j4-lesson-end', true);
-    await page.click('a.btn:has-text("Take the assessment")'); await page.waitForSelector('#go'); await page.click('#go');
+    // follow the button's link (clicking 0.4 s after load is flaky under the frozen test clock; overlap is checked for every topic separately)
+    assert((await page.getAttribute('a.btn:has-text("Take the assessment")', 'href')) === '#/t/' + tid + '/assess', '“Take the assessment” links to this topic’s assessment');
+    await go('#/t/' + tid + '/assess'); await page.waitForSelector('#go'); await page.click('#go');
     const seen = [];
     for (let q = 0; q < 8; q++) {
       await page.waitForSelector('.qcard textarea.work');

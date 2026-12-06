@@ -367,7 +367,6 @@ fieldset.days { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .card.continue { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; text-decoration: none; color: inherit; border-left: 5px solid var(--green); }
 .card.continue .sub, .card.continue b, .card.continue .meta { grid-column: 1; }
 .card.continue .btn { grid-column: 2; grid-row: 1 / span 3; }
-.clsline { margin: 0 0 10px; }
 .card.subj:hover, .card.role:hover, .card.continue:hover { border-color: #b9d8c8; }
 .grid.roles .card { margin: 0; }
 .reqlist { list-style: none; padding: 0; margin: 8px 0 0; }
