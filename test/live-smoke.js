@@ -12,6 +12,7 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   await page.goto(BASE + '#/learners'); await page.waitForSelector('#lin');
   assert(await page.evaluate(() => H.cloud.live === true), 'site is connected to Supabase (live mode)');
   assert(!(await page.textContent('main')).includes('Test mode'), 'no “Test mode” notice');
+  if (await page.$('#chcls')) await page.click('#chcls');
   await page.fill('#lin [name=code]', 'ZZZZZZ'); await page.fill('#lin [name=user]', 'nobody'); await page.fill('#lin [name=pin]', '1234');
   await page.click('#lin button[type=submit]'); await page.waitForSelector('.toast.bad');
   assert((await page.textContent('.toast.bad')).includes('not right'), 'wrong class code answered by the real server');

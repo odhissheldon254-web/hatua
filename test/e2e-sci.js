@@ -15,9 +15,9 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
 
   await signInLearner(page, BASE, { name: 'Science Tester' });
   await go('#/'); await page.waitForSelector('.hero h1');
-  assert((await page.textContent('.hero h1')).includes('Grade 7 Mathematics'), 'home still opens on Maths');
-  await page.click('[data-sj=sci]'); await page.waitForTimeout(200);
-  assert((await page.textContent('.hero h1')).includes('Grade 7 Integrated Science'), 'Science tab switches the subject');
+  assert(await page.isVisible('.card.subj[data-sj=maths]') && await page.isVisible('.card.subj[data-sj=sci]'), 'subjects grid lists Maths and Science');
+  await page.click('.card.subj[data-sj=sci]'); await page.waitForSelector('.card.topic');
+  assert((await page.textContent('.hero h1')).includes('Grade 7 Integrated Science'), 'Science opens its own topics page');
   const cards = await page.$$eval('.card.topic b', (els) => els.map((e) => e.textContent));
   assert(cards.length === 9 && cards.includes('Magnetism') && cards.includes('Laboratory Safety'), '9 Grade 7 Science topics listed');
   await shot('s1-science-home');
@@ -69,12 +69,11 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   assert(key.includes('test7-sci') && key.includes('g7s-apparatus'), 'attempts saved under g7s-apparatus and test7-sci');
   assert(await page.$('a[href="#/test/7/sci"]'), 'retry button goes back to the Science mixed test');
 
-  await go('#/'); assert((await page.textContent('.hero h1')).includes('Integrated Science'), 'home remembers the chosen subject');
-  await page.click('[data-sj=maths]'); await page.waitForTimeout(200);
+  await go('#/s/sci'); assert((await page.textContent('.hero h1')).includes('Integrated Science'), 'Science topics page by address');
   await go('#/t/g7-whole/practice'); await page.waitForSelector('.qcard');
   assert(await page.$('.qcard .keys'), 'maths questions still show the keypad (control check)');
-  await go('#/');
-  assert((await page.textContent('.hero h1')).includes('Mathematics') && (await page.$$('.card.topic')).length > 9, 'Maths tab still lists the maths topics');
+  await go('#/s/maths');
+  assert((await page.textContent('.hero h1')).includes('Mathematics') && (await page.$$('.card.topic')).length > 9, 'Maths page still lists the maths topics');
   assert(errors.length === 0, 'no JavaScript errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close();
   console.log('SCIENCE E2E PASSED');

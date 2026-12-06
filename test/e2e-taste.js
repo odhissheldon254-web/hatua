@@ -16,12 +16,15 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   const card = (i) => `.qcard[data-i="${i}"]`;
 
   console.log('Without an account everything is locked except the taste');
-  for (const h of ['#/', '#/t/g7-whole/practice', '#/t/g7-whole/assess', '#/test/7', '#/plan', '#/progress']) {
+  await go('#/');
+  assert(await page.isVisible('.grid.roles') && !(await page.$('.card.topic')), '#/ → welcome page with Learner · Teacher · Supervisor, no topics');
+  assert((await page.textContent('#who')) === 'Sign in' && (await page.$$eval('.nav a', (a) => a.filter((x) => !x.hidden).length)) === 0, 'signed out: header shows only “Sign in”');
+  for (const h of ['#/learners', '#/t/g7-whole/practice', '#/t/g7-whole/assess', '#/test/7', '#/plan', '#/progress']) {
     await go(h);
     assert(await page.isVisible('#lin'), h + ' → sign-in page');
   }
   assert(!(await page.$('#newp')), 'no form to practise without an account');
-  await page.click('a[href="#/try"]'); await page.waitForSelector('.qcard');
+  await page.click('.taste a[href="#/try"]'); await page.waitForSelector('.qcard');
   assert((await page.$$('.qcard')).length === 2, 'two questions');
   assert((await left()).includes('3 chances'), '3 chances to start');
   await page.screenshot({ path: `${SHOTS}/t1-taste.png` });

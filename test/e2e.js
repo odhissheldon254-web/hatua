@@ -39,6 +39,7 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   console.log('Learner: wrong PIN, then signs in');
   await go('#/learners');
   const bad = String((Number(pin) + 1) % 10000).padStart(4, '0');
+  if (await page.$('#chcls')) await page.click('#chcls');
   await page.fill('#lin [name=code]', code); await page.fill('#lin [name=user]', 'achieng'); await page.fill('#lin [name=pin]', bad);
   await page.click('#lin button[type=submit]'); await page.waitForSelector('.toast.bad');
   assert((await page.textContent('.toast.bad')).includes('not right'), 'wrong PIN refused');
@@ -49,7 +50,10 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   assert(true, 'topics stay closed until the plan is made');
   await page.click('#pf button[type=submit]'); await page.waitForSelector('.ttcard');
   await go('#/'); await page.waitForSelector('.hero h1'); await page.waitForTimeout(400);
-  assert((await page.textContent('.hero h1')).includes('Grade 7 Mathematics'), 'learner lands on Grade 7 topics');
+  assert((await page.textContent('.hero h1')).includes('My subjects') && await page.isVisible('.card.subj[href="#/s/maths"]'), 'Subjects shows my subjects first');
+  assert((await page.$$eval('.nav a', (a) => a.filter((x) => !x.hidden).map((x) => x.textContent).join(' '))) .startsWith('Today Subjects My work'), 'learner header: Today · Subjects · My work');
+  await page.click('.card.subj[href="#/s/maths"]'); await page.waitForSelector('.card.topic');
+  assert((await page.textContent('.hero h1')).includes('Grade 7 Mathematics'), 'tapping Maths opens the Grade 7 Maths topics');
   assert((await page.textContent('#who')).includes('7 Blue'), 'header shows learner + class');
   await shot('02-learner-home');
 

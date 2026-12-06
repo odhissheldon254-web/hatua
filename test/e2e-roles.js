@@ -47,6 +47,7 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
 
   console.log('Learner gets the school from the class');
   await go('#/learners');
+  if (await page.$('#chcls')) await page.click('#chcls');
   await page.fill('#lin [name=code]', code); await page.fill('#lin [name=user]', 'achieng'); await page.fill('#lin [name=pin]', pin);
   await page.click('#lin button[type=submit]'); await page.waitForSelector('#pf');
   const prof = await page.evaluate(() => JSON.parse(localStorage.getItem('hatua.v1')).profiles.find((p) => p.acct));
@@ -68,7 +69,8 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   assert((await page.inputValue('#newc [name=school]')) === 'Moi Avenue School', 'class school prefilled from the teacher');
 
   console.log('Teacher tab and guest learner');
-  await page.click('#tout'); await page.waitForSelector('#tin');
+  await page.click('#tout'); await page.waitForTimeout(600);
+  assert(!/teacher/.test(await page.evaluate(() => location.hash)) && !/Teacher|Supervisor/.test(await page.textContent('#who')) && await page.isHidden('.nav a[href="#/teacher"]'), 'signing out of the teacher account leaves the teacher workspace');
   await go('#/teacher'); await page.click('[data-tab=up]');
   assert((await page.textContent('#okt')).startsWith('I am a teacher') && (await page.textContent('#tup')).includes('School (optional)') && !(await page.isVisible('#suphelp')), 'teacher tab wording');
   await go('#/learners');

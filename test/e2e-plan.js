@@ -41,6 +41,7 @@ const at = (day, hhmm) => new Date(`${day}T${hhmm}:00+03:00`);
 
   console.log('Learner: must key in a study plan');
   await go('#/learners');
+  if (await page.$('#chcls')) await page.click('#chcls');
   await page.fill('#lin [name=code]', code); await page.fill('#lin [name=user]', 'achieng'); await page.fill('#lin [name=pin]', pin);
   await page.click('#lin button[type=submit]');
   await page.waitForSelector('#pf');

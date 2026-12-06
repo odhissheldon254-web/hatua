@@ -45,7 +45,7 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   console.log('Home shows only my subjects');
   await go('#/');
   const tabs = (await page.textContent('main')).replace(/\s+/g, ' ');
-  assert(/English/.test(tabs) && /Kiswahili/.test(tabs) && /CRE/.test(tabs) && /Social St/.test(tabs), 'home tabs: English, Kiswahili, CRE, Social Studies');
+  assert(/English/.test(tabs) && /Kiswahili/.test(tabs) && /Christian Religious/.test(tabs) && /Social St/.test(tabs), 'my subjects: English, Kiswahili, CRE, Social Studies');
   assert(!/Pre-Tech|Creative Arts/.test(tabs), 'no tabs for subjects I do not take');
   await shot('j3-home');
 

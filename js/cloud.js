@@ -130,6 +130,13 @@
     const strip = (items) => items.map((e) => { const c = Object.assign({}, e); delete c.sketch; return c; });
     const me = () => { const s = store.get(TS_KEY); return s && s.uid; };
     const owns = (db, cid) => db.classes.some((c) => c.id === cid && c.teacher_id === me());
+    const active = (l) => l.status !== 'pending';
+    const newUser = (db, cid, name) => {
+      const base = name.split(' ')[0].toLowerCase().replace(/[^a-z]/g, '').slice(0, 12) || 'learner';
+      let user = base, n = 1;
+      while (db.learners.some((l) => l.class_id === cid && l.username === user)) user = base + ++n;
+      return user;
+    };
     async function learnerOf(db, token) {
       const s = db.sessions[await sha256(String(token || ''))];
       return s && s.expires > Date.now() ? s.learner : null;
@@ -147,7 +154,7 @@
       async hatua_teacher_home(db) {
         const id = me(); if (!id) return err('signin');
         const t = db.teachers[id] || null;
-        return { teacher: t && { name: t.name, school: t.school, role: t.role || 'teacher' }, classes: db.classes.filter((c) => c.teacher_id === id).map((c) => ({ id: c.id, name: c.name, grade: c.grade, code: c.code, school: c.school || '', learners: db.learners.filter((l) => l.class_id === c.id).length })) };
+        return { teacher: t && { name: t.name, school: t.school, role: t.role || 'teacher' }, classes: db.classes.filter((c) => c.teacher_id === id).map((c) => ({ id: c.id, name: c.name, grade: c.grade, code: c.code, school: c.school || '', learners: db.learners.filter((l) => l.class_id === c.id && active(l)).length, waiting: db.learners.filter((l) => l.class_id === c.id && !active(l)).length })) };
       },
       async hatua_create_class(db, a) {
         const id = me(); if (!id) return err('signin');
@@ -174,9 +181,7 @@
         const name = String(a.p_name || '').trim().replace(/\s+/g, ' ');
         if (!name || name.length > 60) return err('name');
         if (db.learners.filter((l) => l.class_id === a.p_class).length >= 80) return err('too_many');
-        const base = name.split(' ')[0].toLowerCase().replace(/[^a-z]/g, '').slice(0, 12) || 'learner';
-        let user = base, n = 1;
-        while (db.learners.some((l) => l.class_id === a.p_class && l.username === user)) user = base + ++n;
+        const user = newUser(db, a.p_class, name);
         const pin = newPin(), salt = H.uuid();
         const l = { id: H.uuid(), class_id: a.p_class, name, username: user, salt, pinh: await sha256(salt + pin), fails: 0, locked: 0 };
         db.learners.push(l);
@@ -200,7 +205,7 @@
       async hatua_class_detail(db, a) {
         if (!owns(db, a.p_class)) return err('denied');
         const c = db.classes.find((x) => x.id === a.p_class);
-        const ls = db.learners.filter((l) => l.class_id === c.id);
+        const all = db.learners.filter((l) => l.class_id === c.id), ls = all.filter(active);
         const ids = ls.map((l) => l.id);
         const from = H.plan.addDays(today(), -60);
         const agg = {};
@@ -208,10 +213,38 @@
           const k = x.learner_id + '|' + x.day + '|' + x.topic;
           const g = (agg[k] = agg[k] || { l: x.learner_id, d: x.day, t: x.topic, n: 0, c: 0 }); g.n++; if (x.ok) g.c++;
         });
-        return { today: today(), class: { id: c.id, name: c.name, grade: c.grade, code: c.code, school: c.school || '', rules: rulesOf(c) },
+        return { today: today(), class: { id: c.id, name: c.name, grade: c.grade, code: c.code, school: c.school || '', join_open: c.join_open !== false, rules: rulesOf(c) },
+          requests: all.filter((l) => !active(l)).sort((x, y) => x.asked - y.asked).map((l) => ({ id: l.id, name: l.name, username: l.username, at: l.asked })),
           learners: ls.map((l) => ({ id: l.id, name: l.name, username: l.username, locked: l.locked > Date.now(), plan: l.plan || null, plan_at: l.plan_at || null })).sort((x, y) => x.name.localeCompare(y.name)),
           attempts: db.attempts.filter((x) => ids.includes(x.learner_id)).map((x) => ({ id: x.id, learner: x.learner_id, akey: x.akey, kind: x.kind, title: x.title, no: x.no, score: x.score, max: x.max, marks: x.marks, at: x.at, items: strip(x.items) })),
           practice: Object.values(agg) };
+      },
+      async hatua_approve_learner(db, a) {
+        const l = db.learners.find((x) => x.id === a.p_learner);
+        if (!l || !owns(db, l.class_id)) return err('denied');
+        l.status = 'active'; return { ok: true };
+      },
+      async hatua_set_class_join(db, a) {
+        if (!owns(db, a.p_class)) return err('denied');
+        if (typeof a.p_open !== 'boolean') return err('open');
+        db.classes.find((x) => x.id === a.p_class).join_open = a.p_open; return { ok: true };
+      },
+      async hatua_join_class(db, a) {
+        const c = db.classes.find((x) => x.code === String(a.p_code || '').trim().toUpperCase());
+        if (!c) return err('code');
+        if (c.join_open === false) return err('closed');
+        const name = String(a.p_name || '').trim().replace(/\s+/g, ' ');
+        if (name.length < 3 || name.length > 60 || !/[A-Za-z].*\s.*[A-Za-z]/.test(name)) return err('name');
+        const pin = String(a.p_pin || '');
+        if (!/^\d{4}$/.test(pin)) return err('pin');
+        if (/^(\d)\1\1\1$/.test(pin) || '0123456789 9876543210'.includes(pin)) return err('easy_pin');
+        const mine = db.learners.filter((l) => l.class_id === c.id);
+        if (mine.some((l) => !active(l) && l.name.toLowerCase() === name.toLowerCase())) return err('already');
+        if (mine.filter((l) => !active(l)).length >= 20) return err('busy');
+        if (mine.length >= 80) return err('full');
+        const salt = H.uuid(), user = newUser(db, c.id, name);
+        db.learners.push({ id: H.uuid(), class_id: c.id, name, username: user, salt, pinh: await sha256(salt + pin), fails: 0, locked: 0, status: 'pending', asked: Date.now() });
+        return { username: user, class: { name: c.name, grade: c.grade, code: c.code, school: c.school || '' } };
       },
       async hatua_set_class_school(db, a) {
         if (!owns(db, a.p_class)) return err('denied');
@@ -250,6 +283,7 @@
           return err('wrong');
         }
         l.fails = 0; l.locked = 0;
+        if (!active(l)) return err('pending', { class: c.name });
         const token = H.uuid().replace(/-/g, '') + H.uuid().replace(/-/g, '');
         db.sessions[await sha256(token)] = { learner: l.id, expires: Date.now() + 60 * 864e5 };
         return { token, learner: { id: l.id, name: l.name, username: l.username }, class: { name: c.name, grade: c.grade, code: c.code, school: c.school || '' } };

@@ -3,7 +3,7 @@
   'use strict';
   const H = window.H;
   const app = document.getElementById('app');
-  const APPV = 6;
+  const APPV = 7;
   const QPER = 8; // questions per topic assessment
 
   /* ---------------- helpers ---------------- */
@@ -206,11 +206,20 @@
     setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 4200);
   }
   function setNav(name) { $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === name)); }
+  // the header shows only what the person signed in can use: learner, teacher/supervisor, or "Sign in"
+  const TME_KEY = 'hatua.tme', TLAST_KEY = 'hatua.tlast';
+  const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+  const lsSet = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* full */ } };
   function updateWho() {
-    const p = me();
-    $('#who').textContent = p ? p.name.split(' ')[0] + (p.acct ? ' · ' + p.cls : ' · G' + p.grade) : 'Sign in';
+    const p = me(), L = p && p.acct ? p : null, T = C.teacher.session();
+    $$('[data-for]').forEach((a) => { a.hidden = a.dataset.for === 'learner' ? !L : !T; });
+    const tm = lsGet(TME_KEY) || {};
+    const w = $('#who');
+    if (L) { w.textContent = L.name.split(' ')[0] + ' · ' + L.cls; w.dataset.go = '#/learners'; }
+    else if (T) { w.textContent = (tm.name ? tm.name.split(' ')[0] : String(T.email || '').split('@')[0]) + ' · ' + (tm.role === 'supervisor' ? 'Supervisor' : 'Teacher'); w.dataset.go = '#/teacher'; }
+    else { w.textContent = 'Sign in'; w.dataset.go = '#/learners'; }
   }
-  $('#who').addEventListener('click', () => { location.hash = '#/learners'; });
+  $('#who').addEventListener('click', () => { location.hash = $('#who').dataset.go || '#/learners'; });
 
   const KEYS = ['×', '÷', '−', '+', '=', '(', ')', '/', '²', '³', '√', 'π', '≈', '≤', '≥', '<', '>', '°'];
   let lastField = null;
@@ -289,6 +298,8 @@
   const routes = [
     [/^#?\/?$/, home],
     [/^#\/learners$/, learners],
+    [/^#\/join$/, joinClass],
+    [/^#\/s\/([a-z]+)$/, subjectPage],
     [/^#\/supervisor$/, supervisor],
     [/^#\/teacher\/password$/, teacherPassword],
     [/^#\/try$/, taste],
@@ -314,8 +325,14 @@
     for (const [re, fn] of routes) {
       const m = re.exec(h);
       if (m) {
-        const open = [learners, taste, teacher, supervisor, teacherPassword, teacherClass, teacherAttempt, teacherFiles, teacherLearner, help, about];
-        if (!(me() && me().acct) && open.indexOf(fn) < 0) { learners(); updateWho(); return; }
+        const open = [learners, joinClass, taste, teacher, supervisor, teacherPassword, teacherClass, teacherAttempt, teacherFiles, teacherLearner, help, about];
+        if (!(me() && me().acct) && open.indexOf(fn) < 0) {
+          // signed out: the home page welcomes; a signed-in teacher or supervisor goes to their classes
+          if (fn === home && C.teacher.session()) { history.replaceState(null, '', '#/teacher'); teacher(); }
+          else if (fn === home) welcome();
+          else learners();
+          updateWho(); return;
+        }
         let f = fn, args = m.slice(1);
         if (open.indexOf(fn) < 0 && fn !== planEdit && needsPlan(me())) { history.replaceState(null, '', '#/plan/edit'); f = planEdit; args = []; }
         leaveGuard = null;
@@ -336,28 +353,34 @@
     setNav('');
     const cur = me();
     const n = LS ? unsent(acctId(LS.learner.id)) : 0;
+    const joined = joinedInfo();
+    const rc = joined.code ? { code: joined.code, name: joined.class && joined.class.name } : lsGet(CLASS_KEY);
+    const knownClass = rc && rc.code && !changingClass;
     app.innerHTML = `
-      <section class="hero small"><h1>${LS ? 'Who is learning?' : 'Sign in to Hatua'}</h1><p>${LS ? 'You are signed in on this phone.' : 'Choose who you are. Learners sign in with the class code, username and PIN from their teacher or supervisor.'}</p></section>
+      <section class="hero small"><h1>${LS ? 'Who is learning?' : 'Sign in to Hatua'}</h1><p>${LS ? 'You are signed in on this phone.' : 'Choose who you are. Learners sign in with their class code, username and PIN. New learners can ask to join with the class code.'}</p></section>
       ${LS ? '' : whoTabs('learner')}
       ${C.live ? '' : `<p class="note warn small">Test mode: Hatua is not connected to its server yet, so accounts are kept on this device only.</p>`}
       ${LS ? `<div class="card"><h2>Signed in</h2><p><b>${esc(LS.learner.name)}</b> · ${esc(LS.class.name)} (Grade ${LS.class.grade}) · username <code>${esc(LS.learner.username)}</code></p>
         ${n ? `<p class="note warn small">${n} finished assessment${n > 1 ? 's have' : ' has'} not reached your teacher yet. Connect to the internet and open Hatua again.</p>` : ''}
-        <div class="row">${cur && cur.acct ? '' : `<button class="btn primary" id="useacct" type="button">Continue as ${esc(LS.learner.name.split(' ')[0])}</button>`}<a class="btn ${cur && cur.acct ? 'primary' : ''}" href="#/">Go to topics</a><button class="btn ghost" id="lout" type="button">Sign out</button></div></div>`
+        <div class="row">${cur && cur.acct ? '' : `<button class="btn primary" id="useacct" type="button">Continue as ${esc(LS.learner.name.split(' ')[0])}</button>`}<a class="btn ${cur && cur.acct ? 'primary' : ''}" href="#/plan">Go to Today</a><a class="btn" href="#/">My subjects</a><button class="btn ghost" id="lout" type="button">Sign out</button></div></div>`
       : `<form class="card form" id="lin" autocomplete="off">
-        <h2>Sign in with your class code</h2>
-        <label>Class code<input name="code" required maxlength="6" autocapitalize="characters" spellcheck="false" placeholder="e.g. K7BQ3M" style="text-transform:uppercase"></label>
-        <label>Username<input name="user" required maxlength="15" autocapitalize="off" spellcheck="false" placeholder="e.g. achieng"></label>
+        <h2>${knownClass ? 'Sign in' : 'Sign in with your class code'}</h2>
+        ${knownClass ? `<p class="clsline">Class <b>${esc(rc.name || '')}</b> · code <code>${esc(rc.code)}</code> <button class="linkbtn" id="chcls" type="button">Change class</button></p><input type="hidden" name="code" value="${esc(rc.code)}">`
+          : `<label>Class code<input name="code" required maxlength="6" autocapitalize="characters" spellcheck="false" placeholder="e.g. K7BQ3M" style="text-transform:uppercase"></label>`}
+        <label>Username<input name="user" required maxlength="15" autocapitalize="off" spellcheck="false" placeholder="e.g. achieng" value="${esc(joined.username || '')}"></label>
         <label>PIN<input name="pin" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" type="password" placeholder="4 digits"></label>
         <button class="btn primary" type="submit">Sign in</button>
-        <p class="muted small">Your teacher gives you the class code, your username and your PIN. Forgot your PIN? Ask your teacher for a new one.</p>
-      </form>`}
+        <p class="muted small">${knownClass ? 'This phone remembers your class, so you only need your username and PIN.' : 'You need the class code only the first time on this phone.'} Forgot your PIN? Ask your teacher for a new one.</p>
+      </form>
+      <div class="card"><h2>New to Hatua?</h2><p>If your teacher or supervisor gave you only a <b>class code</b>, ask to join that class. You choose your own PIN, and your teacher approves you.</p><div class="row"><a class="btn" href="#/join">Ask to join my class</a></div></div>`}
       ${LS ? '' : `<div class="card taste">
         <h2>No class code yet?</h2>
         <p>Try Hatua free: <b>two maths questions</b> with your working checked line by line. You get <b>three chances</b> to answer them.</p>
         <div class="row"><a class="btn primary" href="#/try">Try two questions</a></div>
-        <p class="muted small">To learn every topic, take assessments and get a study timetable, you need an account. Learners get one from their teacher or supervisor. Teacher or supervisor? <a href="#/teacher">Teacher account</a> · <a href="#/supervisor">Supervisor account</a>.</p>
+        <p class="muted small">To learn every topic, take assessments and get a study timetable, you need an account. Learners get one from their teacher or supervisor, or <a href="#/join">ask to join</a> with a class code. Teacher or supervisor? <a href="#/teacher">Teacher account</a> · <a href="#/supervisor">Supervisor account</a>.</p>
       </div>`}`;
-    const go = () => { sessionStorage.removeItem('hatua.grade'); if (location.hash === '#/' || location.hash === '') route(); else location.hash = '#/'; };
+    const go = () => { sessionStorage.removeItem('hatua.grade'); if (location.hash === '#/plan') route(); else location.hash = '#/plan'; };
+    const cc = $('#chcls'); if (cc) cc.addEventListener('click', () => { changingClass = true; lsSet(JOINED_KEY, null); learners(); const f = $('#lin [name=code]'); if (f) f.focus(); });
     const ua = $('#useacct'); if (ua) ua.addEventListener('click', () => { DB.current = ensureAcctProfile().id; save(); go(); });
     const lo = $('#lout'); if (lo) lo.addEventListener('click', async () => {
       const pid = acctId(LS.learner.id);
@@ -382,14 +405,95 @@
       catch (err) { r = { error: err.offline ? 'offline' : 'x' }; }
       btn.disabled = false; btn.textContent = 'Sign in';
       if (!r || !r.token) {
-        const why = { wrong: 'The class code, username or PIN is not right. Check them and try again.', locked: `Too many wrong PINs. Try again in ${r && r.minutes} minute${r && r.minutes > 1 ? 's' : ''}, or ask your teacher for a new PIN.`, offline: 'No internet connection. Connect and try again.' };
+        const why = { pending: `Your teacher has not approved you yet${r && r.class ? ' for ' + r.class : ''}. Ask them to open the class in Hatua and tap Approve, then sign in again.`, wrong: 'The class code, username or PIN is not right. Check them and try again.', locked: `Too many wrong PINs. Try again in ${r && r.minutes} minute${r && r.minutes > 1 ? 's' : ''}, or ask your teacher for a new PIN.`, offline: 'No internet connection. Connect and try again.' };
         toast(why[r && r.error] || 'Could not sign in. Try again.', true); return;
       }
       LS = { token: r.token, learner: r.learner, class: r.class }; saveLS();
+      lsSet(JOINED_KEY, null); changingClass = false;
+      lsSet(CLASS_KEY, { code: r.class.code, name: r.class.name });
       DB.current = ensureAcctProfile().id; save();
       toast('Welcome, ' + r.learner.name.split(' ')[0] + '!');
       await sync();
       go();
+    });
+  }
+
+  /* ---------------- ask to join a class (the teacher approves) ---------------- */
+  const JOINED_KEY = 'hatua.joined', CLASS_KEY = 'hatua.class', LAST_KEY = 'hatua.last.';
+  let changingClass = false;
+
+  /* ---------------- welcome: the home page before anyone signs in ---------------- */
+  function welcome() {
+    setNav('');
+    app.innerHTML = `
+      <section class="hero welcome"><p class="eyebrow">Grade 7 and 8 · KICD Junior School</p><h1>Learn step by step with Hatua</h1>
+        <p>Lessons, practice that checks your working, assessments with retries and a daily study timetable for all nine subjects.</p></section>
+      <h2 class="center">Who are you?</h2>
+      <div class="grid roles">
+        <a class="card role" href="#/learners"><b>Learner</b><span>Sign in with your username and PIN, or ask to join your class with its class code.</span><span class="btn primary">Learner sign in</span></a>
+        <a class="card role" href="#/teacher"><b>Teacher</b><span>Make classes, add learners, set daily work and see every assessment.</span><span class="btn">Teacher sign in</span></a>
+        <a class="card role" href="#/supervisor"><b>Supervisor</b><span>Run a holiday group or tuition class with the same tools as a teacher.</span><span class="btn">Supervisor sign in</span></a>
+      </div>
+      <div class="card taste"><h2>Just looking?</h2><p>Try two maths questions free, with your working checked line by line.</p><div class="row"><a class="btn" href="#/try">Try two questions</a></div></div>`;
+  }
+
+  /* ---------------- pick up where you left off ---------------- */
+  const TAB_NAME = { learn: 'Lesson', practice: 'Practice', challenge: 'Challenge', assess: 'Assessment' };
+  function continueCard(p) {
+    let x = p && lsGet(LAST_KEY + p.id);
+    if (!(x && topicById(x.tid)) && p) {
+      // a new phone: fall back to the latest assessment, which comes from the server
+      const last = Object.values(DB.attempts[p.id] || {}).reduce((m, a) => (a && a.at && !a.rejected && topicById(a.topicId) && (!m || a.at > m.at) ? a : m), null);
+      x = last && { tid: last.topicId, tab: 'assess', at: last.at };
+    }
+    const t = x && topicById(x.tid);
+    if (!t) return '';
+    return `<a class="card continue" href="#/t/${t.id}/${TAB_NAME[x.tab] ? x.tab : 'learn'}"><span class="sub">Pick up where you left off · Grade ${t.grade} ${esc(H.subjectOf(t.subject).short)}</span>
+      <b>${esc(t.title)}</b><span class="meta">${TAB_NAME[x.tab] || 'Lesson'} · ${fmtDate(x.at)}</span><span class="btn primary">Continue →</span></a>`;
+  }
+  function joinedInfo() { try { return JSON.parse(localStorage.getItem(JOINED_KEY)) || {}; } catch (e) { return {}; } }
+  function joinClass() {
+    setNav('');
+    if (LS) { location.hash = '#/learners'; return; }
+    const j = joinedInfo();
+    const sent = (x) => `<div class="card joined"><h2>Request sent ✓</h2>
+        <p>You asked to join <b>${esc(x.class.name)}</b> (Grade ${x.class.grade}${x.class.school ? ', ' + esc(x.class.school) : ''}).</p>
+        <p class="bigline">Your username is <code>${esc(x.username)}</code></p>
+        <p>Write it down with the class code <code>${esc(x.class.code)}</code>. You need them and your PIN to sign in.</p>
+        <ol><li>Ask your teacher or supervisor to open the class in Hatua and tap <b>Approve</b>.</li><li>Then sign in with the class code, username <b>${esc(x.username)}</b> and the PIN you chose.</li></ol>
+        <div class="row"><a class="btn primary" href="#/learners">Go to sign in</a></div></div>`;
+    app.innerHTML = `
+      <nav class="crumbs"><a href="#/learners">Sign in</a> › Ask to join</nav>
+      <section class="hero small"><h1>Ask to join your class</h1><p>Use the class code from your teacher or supervisor. They approve you before you can sign in.</p></section>
+      ${C.live ? '' : `<p class="note warn small">Test mode: Hatua is not connected to its server yet, so accounts are kept on this device only.</p>`}
+      ${j.username && j.class ? sent(j) + '<p class="muted small center">Asking for a different class? Fill in the form below.</p>' : ''}
+      <form class="card form" id="join" autocomplete="off">
+        <h2>Your details</h2>
+        <label>Class code<input name="code" required maxlength="6" autocapitalize="characters" spellcheck="false" placeholder="e.g. K7BQ3M" style="text-transform:uppercase"></label>
+        <label>Your full name <small>(first and last name, as your teacher knows you)</small><input name="name" required minlength="3" maxlength="60" autocomplete="off" placeholder="e.g. Achieng Wanjiru"></label>
+        <label>Choose a 4-digit PIN<input name="pin" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" type="password" placeholder="4 digits"></label>
+        <label>Type the PIN again<input name="pin2" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" type="password" placeholder="4 digits"></label>
+        <p class="muted small">Pick a PIN that is easy for you to remember but hard to guess. Not 1234 or 0000, and not your birthday. Do not share it.</p>
+        <button class="btn primary" type="submit">Send request</button>
+      </form>`;
+    const f = $('#join');
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(f), pin = String(fd.get('pin')).trim();
+      if (pin !== String(fd.get('pin2')).trim()) { toast('The two PINs are not the same. Type them again.', true); return; }
+      const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Sending…';
+      let r;
+      try { r = await C.rpc('hatua_join_class', { p_code: String(fd.get('code')).trim().toUpperCase(), p_name: String(fd.get('name')).trim().replace(/\s+/g, ' '), p_pin: pin }); }
+      catch (err) { r = { error: err.offline ? 'offline' : 'x' }; }
+      btn.disabled = false; btn.textContent = 'Send request';
+      if (!r || !r.username) {
+        const why = { code: 'That class code was not found. Check it with your teacher.', closed: 'This class is not taking requests. Ask your teacher to add you.', name: 'Type your first and last name.', pin: 'The PIN must be 4 digits.', easy_pin: 'That PIN is too easy to guess. Choose a different one.', already: 'A request with this name is already waiting. Ask your teacher to approve it.', busy: 'Too many requests are waiting for this class. Ask your teacher to approve them first.', full: 'This class is full. Ask your teacher.', offline: 'No internet connection. Connect and try again.' };
+        toast(why[r && r.error] || 'Could not send your request. Try again.', true); return;
+      }
+      const x = { username: r.username, class: r.class, code: r.class.code };
+      try { localStorage.setItem(JOINED_KEY, JSON.stringify(x)); } catch (e2) { /* ignore */ }
+      app.innerHTML = `<nav class="crumbs"><a href="#/learners">Sign in</a> › Ask to join</nav>${sent(x)}`;
+      window.scrollTo(0, 0);
     });
   }
 
@@ -416,7 +520,7 @@
     const endCard = () => `<div class="card tasteend" id="tend">
         <h2>Your free taste is over</h2>
         <p>${st.ok.every(Boolean) ? 'Well done — you got both questions right!' : st.ok.some(Boolean) ? 'You got one of the two questions right.' : 'Keep going — every learner gets better with practice.'} With an account you can learn every subject — Maths, Science, English, Kiswahili, Social Studies, Pre-Technical, Agriculture, CRE and Creative Arts — practise without limits, take assessments with retries, and follow a daily study timetable.</p>
-        <ul class="ticks"><li><b>Learners:</b> ask your teacher or supervisor for a class code, username and PIN, then <a href="#/learners">sign in</a>.</li><li><b>Teachers and supervisors:</b> <a href="#/teacher">create a free account</a>, make a class and add your learners.</li></ul>
+        <ul class="ticks"><li><b>Learners:</b> get a class code from your teacher or supervisor, then <a href="#/join">ask to join</a> or <a href="#/learners">sign in</a>.</li><li><b>Teachers and supervisors:</b> <a href="#/teacher">create a free account</a>, make a class and add your learners.</li></ul>
       </div>`;
     app.innerHTML = `
       <section class="hero small"><h1>Try Hatua</h1><p>Two maths questions. Show your working, then check. <b id="tleft">${leftText(st)}</b> for both questions together.</p></section>
@@ -462,37 +566,59 @@
     const pr = (DB.practice[pid] || {})[tid] || { tried: 0, correct: 0 };
     return { s, pr };
   }
+  const gradeTabs = (g) => `<div class="seg tabs" role="tablist" aria-label="Grade">${[7, 8].map((x) => `<button role="tab" aria-selected="${x === g}" class="${x === g ? 'on' : ''}" data-g="${x}">Grade ${x}</button>`).join('')}</div>`;
+  // My subjects: the subjects the learner chose in their study plan; tap one to see its topics
   function home() {
     setNav('home');
     const p = me();
     const g = Number(sessionStorage.getItem('hatua.grade')) || p.grade;
     const mine = PL.subjectsOf(planOf(p));
     const subs = H.SUBJECTS.filter((x) => mine.indexOf(x.id) >= 0 && H.TOPICS.some((t) => t.subject === x.id && t.grade === g));
-    let sj = sessionStorage.getItem('hatua.subject') || 'maths';
-    if (!subs.some((x) => x.id === sj)) sj = subs.length ? subs[0].id : 'maths';
+    app.innerHTML = `
+      <section class="hero small">
+        <p class="eyebrow">Hujambo, ${esc(p.name.split(' ')[0])}</p>
+        <h1>My subjects</h1>
+        <p>Choose a subject to see its topics. Each topic has a lesson, practice and an assessment.</p>
+        <div class="row">${gradeTabs(g)}<a class="btn ghost" href="#/plan/edit">Change my subjects</a></div>
+      </section>
+      ${continueCard(p)}
+      <div class="grid subjects">${subs.map((x) => {
+        const ts = H.TOPICS.filter((t) => t.grade === g && t.subject === x.id);
+        const done = ts.map((t) => attemptSummary(p.id, t.id)).filter((a) => a.n);
+        const avg = done.length ? Math.round(done.reduce((s2, a) => s2 + a.avg, 0) / done.length) : 0;
+        return `<a class="card subj" href="#/s/${x.id}" data-sj="${x.id}"><b>${esc(x.name)}</b>
+          <span class="meta">${ts.length} topics · ${done.length ? `${done.length} tested · average ${avg}%` : 'none tested yet'}</span>
+          <span class="bar"><i style="width:${Math.round(100 * done.length / Math.max(1, ts.length))}%"></i></span></a>`;
+      }).join('')}</div>
+      ${todayCard(p)}`;
+    $$('[data-g]').forEach((b) => b.addEventListener('click', () => { sessionStorage.setItem('hatua.grade', b.dataset.g); home(); }));
+  }
+
+  // One subject: its topics, strand by strand
+  function subjectPage(sj) {
+    setNav('home');
+    const p = me();
+    if (!H.SUBJECTS.some((x) => x.id === sj)) { location.hash = '#/'; return; }
+    sessionStorage.setItem('hatua.subject', sj);
+    const g = Number(sessionStorage.getItem('hatua.grade')) || p.grade;
     const S = H.subjectOf(sj);
     const topics = H.TOPICS.filter((t) => t.grade === g && t.subject === sj);
     const strands = [...new Set(topics.map((t) => t.strand))];
     app.innerHTML = `
+      <nav class="crumbs"><a href="#/">My subjects</a> › ${esc(S.short)}</nav>
       <section class="hero">
-        <p class="eyebrow">Hujambo, ${esc(p.name.split(' ')[0])}</p>
         <h1>Grade ${g} ${esc(S.name)}</h1>
         <p>${sj === 'maths' ? 'Learn a topic, practise with instant feedback, then take the assessment. <b>Show every step</b> — Hatua checks your working line by line.' : 'Learn a topic, watch its short clip, practise with instant feedback, then take the assessment. <b>Explain your answers</b> and show working for calculations.'}</p>
-        ${subs.length > 1 ? `<div class="seg tabs subj" role="tablist" aria-label="Subject">${subs.map((x) => `<button role="tab" aria-selected="${x.id === sj}" class="${x.id === sj ? 'on' : ''}" data-sj="${x.id}">${esc(x.short)}</button>`).join('')}</div>` : ''}
-        <div class="row">
-          <div class="seg tabs" role="tablist" aria-label="Grade">${[7, 8].map((x) => `<button role="tab" aria-selected="${x === g}" class="${x === g ? 'on' : ''}" data-g="${x}">Grade ${x}</button>`).join('')}</div>
-          <a class="btn" href="#/test/${g}${sj === 'maths' ? '' : '/' + sj}">Grade ${g} ${esc(S.short)} mixed test</a>
-        </div>
+        <div class="row">${gradeTabs(g)}<a class="btn" href="#/test/${g}${sj === 'maths' ? '' : '/' + sj}">Grade ${g} ${esc(S.short)} mixed test</a></div>
       </section>
-      ${todayCard(p)}
-      ${strands.map((s) => `<section class="strand"><h2>${esc(s)}</h2><div class="grid topics">${topics.filter((t) => t.strand === s).map((t) => {
+      ${topics.length ? '' : `<div class="card"><p>No Grade ${g} topics in ${esc(S.name)} yet.</p></div>`}
+      ${strands.map((s2) => `<section class="strand"><h2>${esc(s2)}</h2><div class="grid topics">${topics.filter((t) => t.strand === s2).map((t) => {
         const st = topicStats(p.id, t.id);
         return `<a class="card topic" href="#/t/${t.id}"><span class="sub">${t.sub}</span><b>${esc(t.title)}</b>
           <span class="meta">${st.s.n ? `First mark: <strong>${st.s.first}%</strong>${st.s.n > 1 ? ` · Average ${st.s.avg}% (${st.s.n} tries)` : ''}` : 'Not tested yet'}${st.pr.tried ? ` · ${st.pr.correct}/${st.pr.tried} practice` : ''}</span>
           <span class="bar"><i style="width:${st.s.n ? st.s.avg : 0}%"></i></span></a>`;
       }).join('')}</div></section>`).join('')}`;
-    $$('[data-g]').forEach((b) => b.addEventListener('click', () => { sessionStorage.setItem('hatua.grade', b.dataset.g); home(); }));
-    $$('[data-sj]').forEach((b) => b.addEventListener('click', () => { sessionStorage.setItem('hatua.subject', b.dataset.sj); home(); }));
+    $$('[data-g]').forEach((b) => b.addEventListener('click', () => { sessionStorage.setItem('hatua.grade', b.dataset.g); subjectPage(sj); }));
   }
 
   /* ---------------- topic ---------------- */
@@ -500,9 +626,10 @@
     const t = topicById(id);
     if (!t) return home();
     sessionStorage.setItem('hatua.subject', t.subject); sessionStorage.setItem('hatua.grade', t.grade);
+    if (me() && me().acct) lsSet(LAST_KEY + me().id, { tid: t.id, tab: TAB_NAME[tab] ? tab : 'learn', at: Date.now() });
     setNav('home');
     app.innerHTML = `
-      <nav class="crumbs"><a href="#/" data-gosj="${t.subject}">Grade ${t.grade} ${esc(H.subjectOf(t.subject).short)}</a> › ${esc(t.strand)}</nav>
+      <nav class="crumbs"><a href="#/">My subjects</a> › <a href="#/s/${t.subject}">Grade ${t.grade} ${esc(H.subjectOf(t.subject).short)}</a> › ${esc(t.strand)}</nav>
       <header class="thead"><span class="sub big">${t.sub}</span><h1>${esc(t.title)}</h1></header>
       <div class="seg tabs wide" role="tablist">
         ${[['learn', 'Learn'], ['practice', 'Practice']].concat(H.hardIndexes(t).length ? [['challenge', 'Challenge']] : [], [['assess', 'Assessment']]).map(([k, l]) => `<a role="tab" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}" href="#/t/${id}/${k}">${l}</a>`).join('')}
@@ -634,7 +761,7 @@
     const p = me();
     const s = attemptSummary(p.id, key);
     const draft = DB.drafts[p.id + ':' + key];
-    app.innerHTML = `<nav class="crumbs"><a href="#/" data-gosj="${sj}">Grade ${g} ${esc(S.short)}</a> › Mixed test</nav>
+    app.innerHTML = `<nav class="crumbs"><a href="#/">My subjects</a> › <a href="#/s/${sj}">Grade ${g} ${esc(S.short)}</a> › Mixed test</nav>
       <div class="card"><h1>Grade ${g} ${esc(S.name)} mixed test</h1>
       <ul class="ticks"><li>${ts.length} questions — one from every sub-strand</li><li>${sj === 'maths' ? 'Show your working for every question' : 'Explain every answer; show working for calculations'}</li><li>Scores are worked out when you submit</li><li>First attempt = first mark, then up to ${MAXA - 1} retries with new questions. Final mark = average of all attempts.</li></ul>
       ${startButtons(s, draft, 'test')}</div>
@@ -1008,7 +1135,8 @@
     const study = !!(rules.days & (1 << PL.dow(day)));
     const picks = study ? dayPicks(p, plan, PL.timetable(plan, rules.days, ttSeed(p)), day) : null;
     app.innerHTML = `
-      <section class="hero small"><h1>My study plan</h1><p>${esc(hoursText(plan))}<br>Study days: <b>${daysText(rules.days)}</b>${p.acct ? ' (set by your teacher)' : ''} · every study day: <b>${plural(rules.practice, 'practice question')}</b> and <b>${plural(rules.assess, 'assessment')}</b></p></section>
+      <section class="hero small"><p class="eyebrow">Hujambo, ${esc(p.name.split(' ')[0])}</p><h1>Today and my study plan</h1><p>${esc(hoursText(plan))}<br>Study days: <b>${daysText(rules.days)}</b>${p.acct ? ' (set by your teacher)' : ''} · every study day: <b>${plural(rules.practice, 'practice question')}</b> and <b>${plural(rules.assess, 'assessment')}</b></p></section>
+      ${continueCard(p)}
       ${todayCard(p, { full: true })}
       <div class="card ttcard"><div class="row between nomargin"><h2>My timetable</h2><div class="row nomargin noprint"><button class="btn small" id="prtt" type="button">Print</button><a class="btn small" href="#/plan/edit">Change my plan</a></div></div>
         ${timetableHtml(p.grade, plan, rules, ttSeed(p), day, picks)}
@@ -1135,10 +1263,13 @@
     if (rpcFail(r)) { app.innerHTML = `<div class="card"><p>Could not load your classes.</p><button class="btn" type="button" onclick="location.reload()">Try again</button></div>`; return; }
     const t = r.teacher || {};
     const sup = t.role === 'supervisor';
+    lsSet(TME_KEY, { name: t.name || '', role: t.role || 'teacher' }); updateWho();
+    const tl = lsGet(TLAST_KEY), lastC = tl && r.classes.find((c) => c.id === tl.id);
     app.innerHTML = `
       <section class="hero small"><h1>${sup ? 'Supervisor' : 'Teacher'}</h1><p>${t.name ? (sup ? esc(t.name) + ' · supervisor' : 'Mwalimu ' + esc(t.name)) : esc(C.teacher.session().email)}${t.school ? ' · ' + esc(t.school) : ''}</p></section>
       ${testNote()}
-      ${r.classes.length ? `<div class="grid topics">${r.classes.map((c) => `<a class="card topic" href="#/teacher/c/${esc(c.id)}"><span class="sub">Grade ${c.grade}${c.school ? ' · ' + esc(c.school) : ' · <span class="r">no school set</span>'}</span><b>${esc(c.name)}</b><span class="meta">Class code <strong class="code">${esc(c.code)}</strong> · ${c.learners} learner${c.learners === 1 ? '' : 's'}</span></a>`).join('')}</div>` : `<div class="card"><p>Start by creating a class. Each class gets a <b>class code</b> that its learners use to sign in.</p></div>`}
+      ${lastC ? `<a class="card continue" href="#/teacher/c/${esc(lastC.id)}"><span class="sub">Pick up where you left off</span><b>${esc(lastC.name)}</b><span class="meta">Grade ${lastC.grade} · ${lastC.learners} learner${lastC.learners === 1 ? '' : 's'}${lastC.waiting ? ` · <b>${lastC.waiting} waiting to join</b>` : ''}</span><span class="btn primary">Open class →</span></a>` : ''}
+      ${r.classes.length ? `<h2>My classes</h2><div class="grid topics">${r.classes.map((c) => `<a class="card topic" href="#/teacher/c/${esc(c.id)}"><span class="sub">Grade ${c.grade}${c.school ? ' · ' + esc(c.school) : ' · <span class="r">no school set</span>'}</span><b>${esc(c.name)}</b><span class="meta">Class code <strong class="code">${esc(c.code)}</strong> · ${c.learners} learner${c.learners === 1 ? '' : 's'}${c.waiting ? ` <small class="pill y">${c.waiting} waiting to join</small>` : ''}</span></a>`).join('')}</div>` : `<div class="card"><p>Start by creating a class. Each class gets a <b>class code</b> that its learners use to sign in.</p></div>`}
       <form class="card form" id="newc"><h2>Create a class</h2>
         <label>Class name<input name="name" required maxlength="40" placeholder="e.g. 7 Blue"></label>
         <label>Learners’ school<input name="school" required minlength="2" maxlength="80" value="${esc(t.school || '')}" placeholder="e.g. Kilimani Junior School"></label>
@@ -1161,7 +1292,7 @@
       const x = await trpc('hatua_teacher_upsert', { p_name: String(fd.get('name')), p_school: String(fd.get('school')), p_role: String(fd.get('role') || 'teacher') });
       if (!rpcFail(x)) { toast('Saved.'); teacher(); }
     });
-    $('#tout').addEventListener('click', async () => { await C.teacher.signOut(); teacher(sup ? 'supervisor' : 'teacher'); });
+    $('#tout').addEventListener('click', async () => { await C.teacher.signOut(); lsSet(TME_KEY, null); lsSet(TLAST_KEY, null); updateWho(); location.hash = '#/'; });
   }
 
   /** Learner · Teacher · Supervisor — shown on every sign-in page */
@@ -1169,6 +1300,8 @@
   const modeNow = () => (location.hash === '#/supervisor' ? 'supervisor' : 'teacher');
   function supervisor() { return teacher('supervisor'); }
 
+  // after signing in, a teacher or supervisor lands on their classes (the address changes too)
+  function toWorkspace(mode) { if (location.hash === '#/teacher') teacher(mode); else location.hash = '#/teacher'; }
   function teacherSignIn(mode) {
     mode = mode || modeNow();
     const sup = mode === 'supervisor';
@@ -1209,7 +1342,7 @@
       busy(f, false, 'Sign in');
       if (r.error && /Confirm your email/.test(r.error)) { checkEmail(String(fd.get('email')).trim(), mode, true); return; }
       if (r.error) { toast(r.error, true); return; }
-      teacher(mode);
+      toWorkspace(mode);
     });
     $('#tup').addEventListener('submit', async (e) => {
       e.preventDefault(); const f = e.target, fd = new FormData(f);
@@ -1220,7 +1353,7 @@
       if (r.error) { toast(r.error, true); return; }
       if (r.confirm) { checkEmail(String(fd.get('email')).trim(), mode); return; }
       await trpc('hatua_teacher_upsert', { p_name: String(fd.get('name')).trim(), p_school: String(fd.get('school')).trim(), p_role: role });
-      teacher(mode);
+      toWorkspace(mode);
     });
     $('#forgot').addEventListener('click', async () => {
       const em = String($('#tin input[name=email]').value).trim();
@@ -1280,10 +1413,11 @@
     loading();
     const r = await trpc('hatua_class_detail', { p_class: cid });
     if (!fresh(n)) return;
-    if (r && r.error === 'denied') { app.innerHTML = `<div class="card"><p>That class was not found in your account.</p><a class="btn" href="#/teacher">Your classes</a></div>`; return; }
+    if (r && r.error === 'denied') { app.innerHTML = `<div class="card"><p>That class was not found in your account.</p><a class="btn" href="#/teacher">My classes</a></div>`; return; }
     if (rpcFail(r)) return;
     r.attempts.forEach((a) => { a.items = cleanItems(a.items); a.marks = cleanMarks(a.marks); a.topicId = a.akey; const s = rescore(a); a.p = pct(s.score, s.max); a.sc = s; });
     TC = r;
+    lsSet(TLAST_KEY, { id: cid });
     const L = r.learners;
     const rules = Object.assign({}, PL.DEFAULT_RULES, r.class.rules || {});
     const today = r.today || PL.dayKey(Date.now());
@@ -1311,12 +1445,15 @@
     });
     const shown = sel && keys.indexOf(sel) >= 0 ? rowsFor(sel) : [].concat(...keys.map(rowsFor)).filter((x) => x.at.length);
     app.innerHTML = `
-      <nav class="crumbs"><a href="#/teacher">Your classes</a> › ${esc(r.class.name)}</nav>
+      <nav class="crumbs"><a href="#/teacher">My classes</a> › ${esc(r.class.name)}</nav>
       ${r.class.school ? '' : `<form class="card form note warn" id="setsch"><b>Add this class’s school.</b> Every learner must belong to a school, and it shows on their reports.<label>Learners’ school<input name="school" required minlength="2" maxlength="80" placeholder="e.g. Kilimani Junior School"></label><button class="btn primary" type="submit">Save school</button></form>`}
       <section class="card classhead"><div><span class="sub">Grade ${r.class.grade}${r.class.school ? ' · ' + esc(r.class.school) : ''}</span><h1>${esc(r.class.name)}</h1>
         <p>Learners sign in at <b>${esc(SITE.replace(/^https?:\/\//, ''))}</b> with</p></div>
         <div class="bigcode"><span>Class code</span><b>${esc(r.class.code)}</b></div>${QR ? `<img class="qr" src="${QR}" alt="QR code that opens Hatua" width="96" height="96">` : ''}</section>
       ${testNote()}
+      ${(r.requests || []).length ? `<div class="card note warn" id="reqs"><div class="row between nomargin"><h2>Asking to join (${r.requests.length})</h2>${r.requests.length > 1 ? '<button class="btn" id="okall" type="button">Approve all</button>' : ''}</div>
+        <p class="small">Only approve learners you know are in this class. Declining deletes the request.</p>
+        <ul class="reqlist">${r.requests.map((q) => `<li data-name="${esc(q.name)}"><div><b>${esc(q.name)}</b><small>username <code>${esc(q.username)}</code>${q.at ? ' · asked ' + fmtDate(q.at) : ''}</small></div><div class="row nomargin"><button class="btn primary ok" data-id="${esc(q.id)}" type="button">Approve</button><button class="btn ghost no" data-id="${esc(q.id)}" type="button">Decline</button></div></li>`).join('')}</ul></div>` : ''}
       <div class="card" id="daily"><h2>Daily work</h2>
         <form class="form rules" id="rules"><div class="row nomargin">
           <label>Practice questions a day<input type="number" name="practice" min="0" max="100" required value="${rules.practice}"></label>
@@ -1340,7 +1477,8 @@
       <div class="card lcard"><h2>Learners (${L.length})</h2>
         ${L.length ? `<table class="tbl"><thead><tr><th>Name</th><th>Username</th><th></th></tr></thead><tbody>${L.map((l) => `<tr><td>${esc(l.name)}${l.locked ? ' <small class="pill r">locked</small>' : ''}</td><td><code>${esc(l.username)}</code></td><td><button class="linkbtn pin" data-id="${esc(l.id)}" type="button">New PIN</button> · <button class="linkbtn rm" data-id="${esc(l.id)}" type="button">Remove</button></td></tr>`).join('')}</tbody></table>` : ''}
         <form class="form" id="addl"><label>Add learners <small>(one full name per line)</small><textarea name="names" rows="4" maxlength="4000" placeholder="Achieng Wanjiru&#10;Brian Otieno&#10;Faith Chebet"></textarea></label><button class="btn primary" type="submit">Add learners</button></form>
-        <div id="slips"></div></div>
+        <div id="slips"></div>
+        <div class="joinset"><p><b>Learners asking to join:</b> ${r.class.join_open === false ? 'off. Only you can add learners.' : 'on. Learners with the class code can ask to join, and you approve each one.'}</p><button class="btn ghost" id="jtog" type="button">${r.class.join_open === false ? 'Let learners ask to join' : 'Stop requests'}</button></div></div>
       <details class="card"><summary>Delete this class</summary><p>This removes the class, all its learners and all their assessments. It cannot be undone.</p><button class="btn" id="delc" type="button">Delete ${esc(r.class.name)}</button></details>`;
     const f = $('#flt'); if (f) f.addEventListener('change', () => { sessionStorage.setItem('hatua.tfilter.' + cid, f.value); teacherClass(cid); });
     const ss = $('#setsch'); if (ss) ss.addEventListener('submit', async (e) => {
@@ -1374,6 +1512,26 @@
       }
       if (made.length) showSlips(r.class, made, 'New learners');
       btn.disabled = false; btn.textContent = 'Add learners';
+    });
+    const approve = async (ids) => {
+      for (const id of ids) { const x = await trpc('hatua_approve_learner', { p_learner: id }); if (rpcFail(x)) return; }
+      toast(ids.length === 1 ? (r.requests.find((q) => q.id === ids[0]) || {}).name + ' approved. They can sign in now.' : ids.length + ' learners approved.');
+      teacherClass(cid);
+    };
+    $$('#reqs .ok').forEach((b) => b.addEventListener('click', () => { b.disabled = true; approve([b.dataset.id]); }));
+    const oa = $('#okall'); if (oa) oa.addEventListener('click', async () => {
+      if (!(await confirmBox(`Approve all ${r.requests.length} learners asking to join ${r.class.name}? Check every name is someone in this class.`, 'Approve all'))) return;
+      oa.disabled = true; approve(r.requests.map((q) => q.id));
+    });
+    $$('#reqs .no').forEach((b) => b.addEventListener('click', async () => {
+      const q = r.requests.find((x) => x.id === b.dataset.id);
+      if (!(await confirmBox(`Decline ${q.name}'s request? It is deleted. They can ask again.`, 'Decline'))) return;
+      const x = await trpc('hatua_delete_learner', { p_learner: q.id });
+      if (!rpcFail(x)) { toast('Request declined.'); teacherClass(cid); }
+    }));
+    $('#jtog').addEventListener('click', async () => {
+      const x = await trpc('hatua_set_class_join', { p_class: cid, p_open: r.class.join_open === false });
+      if (!rpcFail(x)) { toast(r.class.join_open === false ? 'Learners can ask to join again.' : 'Requests stopped. Learners already waiting stay on the list.'); teacherClass(cid); }
     });
     $$('.pin').forEach((b) => b.addEventListener('click', async () => {
       const l = L.find((x) => x.id === b.dataset.id);
@@ -1411,7 +1569,7 @@
     });
     const recent = g ? g.rows.slice(-14).reverse() : [];
     app.innerHTML = `
-      <nav class="crumbs"><a href="#/teacher">Your classes</a> › <a href="#/teacher/c/${esc(cid)}">${esc(TC.class.name)}</a> › ${esc(l.name)}</nav>
+      <nav class="crumbs"><a href="#/teacher">My classes</a> › <a href="#/teacher/c/${esc(cid)}">${esc(TC.class.name)}</a> › ${esc(l.name)}</nav>
       <section class="card"><h1>${esc(l.name)}</h1><p>Username <code>${esc(l.username)}</code> · Grade ${TC.class.grade}</p>
         ${plan ? `<p>${esc(hoursText(plan))}<br>Weak subjects: <b>${(plan.weak || []).map((w) => esc((PL.subject(w) || { name: w }).name)).join(', ') || 'none chosen'}</b><br>Plan started ${PL.fmtDay(plan.start)}${l.plan_at ? ' · last changed ' + fmtDate(l.plan_at) : ''}</p>
           <div class="tries"><div><span>Streak</span><b>${g.streak}</b></div><div><span>Days missed</span><b>${g.missed}</b></div><div><span>Assessments</span><b>${at.length}</b></div><div><span>Today</span><b>${g.today.metToday ? '✓ Done' : g.today.status === 'today' && (g.today.dueP || g.today.dueA) ? `${g.today.doneP}/${g.today.dueP} · ${g.today.doneA}/${g.today.dueA}` : '—'}</b></div></div>`
@@ -1473,7 +1631,7 @@
     const l = TC.learners.find((x) => x.id === meta.learner) || { name: '' };
     const sib = TC.attempts.filter((x) => x.learner === meta.learner && x.akey === meta.akey).sort((x, y) => x.no - y.no);
     app.innerHTML = `
-      <nav class="crumbs"><a href="#/teacher">Your classes</a> › <a href="#/teacher/c/${esc(cid)}">${esc(TC.class.name)}</a> › ${esc(l.name)}</nav>
+      <nav class="crumbs"><a href="#/teacher">My classes</a> › <a href="#/teacher/c/${esc(cid)}">${esc(TC.class.name)}</a> › ${esc(l.name)}</nav>
       <div class="card"><h1>${esc(l.name)}</h1><p>${esc(meta.title)} · ${esc(tryLabel(meta.no))} · ${fmtDate(meta.at)}</p>
         <p><b>${s.score}/${s.max}</b> answers correct (${pct(s.score, s.max)}%, marked again by Hatua). First mark ${sib[0].p}% · average of ${sib.length} attempt${sib.length > 1 ? 's' : ''} ${Math.round(sib.reduce((t, x) => t + x.p, 0) / sib.length)}%.</p>
         <div class="row">${sib.map((x) => `<a class="btn ${x.id === aid ? 'primary' : ''}" href="#/teacher/a/${esc(cid)}/${esc(x.id)}">${x.no === 1 ? 'First' : 'Retry ' + (x.no - 1)}: ${x.p}%</a>`).join('')}</div>

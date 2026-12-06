@@ -347,3 +347,33 @@ fieldset.days { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .taste { border: 2px solid var(--mint); } .tasteend { border: 2px solid var(--green); }
 .whotabs { margin: 0 0 14px; } .whotabs a { font-weight: 700; }
 .checkmail h1 { font-size: 1.5rem; }
+/* v7: ask to join a class */
+.joined .bigline { font-size: 1.2rem; margin: .6rem 0; }
+.joined .bigline code { font-size: 1.35rem; padding: .1rem .5rem; }
+.joined ol { padding-left: 1.2rem; }
+.joinset { border-top: 1px solid var(--line, #ddd); margin-top: 1rem; padding-top: .8rem; display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; justify-content: space-between; }
+.joinset p { margin: 0; flex: 1 1 14rem; }
+#reqs td .btn { padding: .35rem .8rem; }
+/* v7: welcome page, subjects grid, pick up where you left off */
+.nav a[hidden] { display: none; }
+.hero.welcome h1 { font-size: clamp(1.8rem, 6vw, 2.6rem); }
+.grid.roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin: 10px 0 18px; }
+.card.role { display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: inherit; }
+.card.role b { font-size: 1.25rem; color: var(--green); }
+.card.role .btn { margin-top: auto; align-self: flex-start; }
+.grid.subjects { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.card.subj { display: flex; flex-direction: column; gap: 6px; text-decoration: none; color: inherit; min-height: 96px; }
+.card.subj b { font-size: 1.1rem; }
+.card.continue { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; text-decoration: none; color: inherit; border-left: 5px solid var(--green); }
+.card.continue .sub, .card.continue b, .card.continue .meta { grid-column: 1; }
+.card.continue .btn { grid-column: 2; grid-row: 1 / span 3; }
+.clsline { margin: 0 0 10px; }
+.card.subj:hover, .card.role:hover, .card.continue:hover { border-color: #b9d8c8; }
+.grid.roles .card { margin: 0; }
+.reqlist { list-style: none; padding: 0; margin: 8px 0 0; }
+.reqlist li { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid rgba(0,0,0,.08); }
+.reqlist li > div:first-child { display: flex; flex-direction: column; gap: 2px; }
+.reqlist .btn { padding: .4rem .9rem; }
+.grid.subjects .card, .card.continue { margin: 0; }
+.card.continue { margin-bottom: 14px; }
+@media (max-width: 640px) { .grid.subjects { grid-template-columns: 1fr 1fr; gap: 10px; } .card.subj { padding: 14px; min-height: 0; } .card.subj b { font-size: 1rem; } }

@@ -3,8 +3,9 @@
 -- Who can do what
 --   • Teachers and supervisors sign in with email + password (Supabase Auth). Both have
 --     the same powers: each sees only their own classes, learners and attempts.
---   • Learners have no email. A teacher creates them; they sign in with the
---     class code + username + 4-digit PIN and get a session token.
+--   • Learners have no email. A teacher creates them, or a learner asks to join
+--     with the class code and waits until a teacher approves them (v7). They sign
+--     in with the class code + username + 4-digit PIN and get a session token.
 --     After 5 wrong PINs the learner is locked for 15 minutes.
 --   • Each assessment allows 6 attempts: the first mark + up to 5 retries.
 --     The database enforces this, so it cannot be bypassed from the browser.
@@ -88,6 +89,11 @@ create table if not exists public.hatua_practice (
 );
 create index if not exists hatua_practice_learner_day on public.hatua_practice (learner_id, day);
 
+-- learners can ask to join a class (v7): they wait as 'pending' until a teacher or supervisor approves them
+alter table public.hatua_learners add column if not exists status text not null default 'active' check (status in ('active', 'pending'));
+alter table public.hatua_learners add column if not exists asked_at timestamptz;
+alter table public.hatua_classes add column if not exists join_open boolean not null default true;
+
 alter table public.hatua_teachers enable row level security;
 alter table public.hatua_classes  enable row level security;
 alter table public.hatua_learners enable row level security;
@@ -120,6 +126,20 @@ create or replace function public.hatua_new_pin() returns text
 language sql volatile security definer set search_path = public, extensions as $$
   select lpad(((('x' || encode(gen_random_bytes(4), 'hex'))::bit(32)::bigint % 10000))::text, 4, '0');
 $$;
+
+-- a free username in a class from the learner's first name: achieng, achieng2, …
+create or replace function public.hatua_new_username(p_class uuid, p_name text) returns text
+language plpgsql volatile security definer set search_path = public as $$
+declare v_base text; v_user text; n int := 1;
+begin
+  v_base := left(regexp_replace(lower(split_part(p_name, ' ', 1)), '[^a-z]', '', 'g'), 12);
+  if v_base = '' then v_base := 'learner'; end if;
+  v_user := v_base;
+  while exists (select 1 from public.hatua_learners where class_id = p_class and username = v_user) loop
+    n := n + 1; v_user := v_base || n;
+  end loop;
+  return v_user;
+end $$;
 
 -- ---------- teacher functions ----------
 -- (v5 added p_role; the old two-argument version is removed so the website's call is never ambiguous)
@@ -155,7 +175,8 @@ begin
   return json_build_object(
     'teacher', (select json_build_object('name', t.name, 'school', t.school, 'role', t.role) from public.hatua_teachers t where t.id = auth.uid()),
     'classes', coalesce((select json_agg(json_build_object('id', c.id, 'name', c.name, 'grade', c.grade, 'code', c.code, 'school', c.school,
-        'learners', (select count(*) from public.hatua_learners l where l.class_id = c.id)) order by c.created_at)
+        'learners', (select count(*) from public.hatua_learners l where l.class_id = c.id and l.status = 'active'),
+        'waiting', (select count(*) from public.hatua_learners l where l.class_id = c.id and l.status = 'pending')) order by c.created_at)
       from public.hatua_classes c where c.teacher_id = auth.uid()), '[]'::json));
 end $$;
 
@@ -202,18 +223,13 @@ end $$;
 
 create or replace function public.hatua_add_learner(p_class uuid, p_name text) returns json
 language plpgsql security definer set search_path = public, extensions as $$
-declare v_base text; v_user text; v_pin text; v_id uuid; n int := 1;
+declare v_user text; v_pin text; v_id uuid;
 begin
   if not public.hatua_teacher_owns_class(p_class) then return json_build_object('error', 'denied'); end if;
   p_name := regexp_replace(trim(coalesce(p_name, '')), '\s+', ' ', 'g');
   if char_length(p_name) not between 1 and 60 then return json_build_object('error', 'name'); end if;
   if (select count(*) from public.hatua_learners where class_id = p_class) >= 80 then return json_build_object('error', 'too_many'); end if;
-  v_base := left(regexp_replace(lower(split_part(p_name, ' ', 1)), '[^a-z]', '', 'g'), 12);
-  if v_base = '' then v_base := 'learner'; end if;
-  v_user := v_base;
-  while exists (select 1 from public.hatua_learners where class_id = p_class and username = v_user) loop
-    n := n + 1; v_user := v_base || n;
-  end loop;
+  v_user := public.hatua_new_username(p_class, p_name);
   v_pin := public.hatua_new_pin();
   insert into public.hatua_learners (class_id, display_name, username, pin_hash)
   values (p_class, p_name, v_user, crypt(v_pin, gen_salt('bf', 8))) returning id into v_id;
@@ -251,11 +267,15 @@ begin
   return json_build_object(
     'today', public.hatua_today(),
     'class', (select json_build_object('id', c.id, 'name', c.name, 'grade', c.grade, 'code', c.code, 'school', c.school,
+        'join_open', c.join_open,
         'rules', json_build_object('practice', c.req_practice, 'assess', c.req_assess, 'days', c.study_days)) from public.hatua_classes c where c.id = p_class),
     'learners', coalesce((select json_agg(json_build_object('id', l.id, 'name', l.display_name, 'username', l.username,
         'locked', l.locked_until is not null and l.locked_until > now(), 'plan', l.plan,
         'plan_at', (extract(epoch from l.plan_at) * 1000)::bigint) order by l.display_name)
-      from public.hatua_learners l where l.class_id = p_class), '[]'::json),
+      from public.hatua_learners l where l.class_id = p_class and l.status = 'active'), '[]'::json),
+    'requests', coalesce((select json_agg(json_build_object('id', l.id, 'name', l.display_name, 'username', l.username,
+        'at', (extract(epoch from l.asked_at) * 1000)::bigint) order by l.asked_at)
+      from public.hatua_learners l where l.class_id = p_class and l.status = 'pending'), '[]'::json),
     'attempts', coalesce((select json_agg(json_build_object('id', a.id, 'learner', a.learner_id, 'akey', a.akey, 'kind', a.kind,
         'title', a.title, 'no', a.attempt_no, 'score', a.score, 'max', a.max, 'marks', a.marks,
         'at', (extract(epoch from a.created_at) * 1000)::bigint,
@@ -300,7 +320,49 @@ begin
   return json_build_object('ok', true);
 end $$;
 
+-- Join requests (v7). A learner asks with the class code, their name and a PIN they choose;
+-- they cannot sign in until a teacher or supervisor of that class approves them.
+create or replace function public.hatua_approve_learner(p_learner uuid) returns json
+language plpgsql security definer set search_path = public as $$
+declare v_class uuid;
+begin
+  select class_id into v_class from public.hatua_learners where id = p_learner;
+  if v_class is null or not public.hatua_teacher_owns_class(v_class) then return json_build_object('error', 'denied'); end if;
+  update public.hatua_learners set status = 'active' where id = p_learner;
+  return json_build_object('ok', true);
+end $$;
+
+create or replace function public.hatua_set_class_join(p_class uuid, p_open boolean) returns json
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.hatua_teacher_owns_class(p_class) then return json_build_object('error', 'denied'); end if;
+  if p_open is null then return json_build_object('error', 'open'); end if;
+  update public.hatua_classes set join_open = p_open where id = p_class;
+  return json_build_object('ok', true);
+end $$;
+
 -- ---------- learner functions (token based) ----------
+create or replace function public.hatua_join_class(p_code text, p_name text, p_pin text) returns json
+language plpgsql security definer set search_path = public, extensions as $$
+declare c record; v_user text;
+begin
+  select * into c from public.hatua_classes where code = upper(trim(coalesce(p_code, '')));
+  if c.id is null then return json_build_object('error', 'code'); end if;
+  if not c.join_open then return json_build_object('error', 'closed'); end if;
+  p_name := regexp_replace(trim(coalesce(p_name, '')), '\s+', ' ', 'g');
+  if char_length(p_name) not between 3 and 60 or p_name !~ '[A-Za-z].*\s.*[A-Za-z]' then return json_build_object('error', 'name'); end if;
+  if coalesce(p_pin, '') !~ '^[0-9]{4}$' then return json_build_object('error', 'pin'); end if;
+  if p_pin ~ '^(\d)\1\1\1$' or strpos('0123456789 9876543210', p_pin) > 0 then return json_build_object('error', 'easy_pin'); end if;
+  if exists (select 1 from public.hatua_learners where class_id = c.id and status = 'pending' and lower(display_name) = lower(p_name)) then
+    return json_build_object('error', 'already'); end if;
+  if (select count(*) from public.hatua_learners where class_id = c.id and status = 'pending') >= 20 then return json_build_object('error', 'busy'); end if;
+  if (select count(*) from public.hatua_learners where class_id = c.id) >= 80 then return json_build_object('error', 'full'); end if;
+  v_user := public.hatua_new_username(c.id, p_name);
+  insert into public.hatua_learners (class_id, display_name, username, pin_hash, status, asked_at)
+  values (c.id, p_name, v_user, crypt(p_pin, gen_salt('bf', 8)), 'pending', now());
+  return json_build_object('username', v_user, 'class', json_build_object('name', c.name, 'grade', c.grade, 'code', c.code, 'school', c.school));
+end $$;
+
 create or replace function public.hatua_learner_login(p_code text, p_username text, p_pin text) returns json
 language plpgsql security definer set search_path = public, extensions as $$
 declare l record; v_token text;
@@ -320,6 +382,7 @@ begin
     return json_build_object('error', 'wrong');
   end if;
   update public.hatua_learners set fails = 0, locked_until = null where id = l.id;
+  if l.status = 'pending' then return json_build_object('error', 'pending', 'class', l.cname); end if;
   delete from public.hatua_sessions where learner_id = l.id and expires_at < now();
   v_token := encode(gen_random_bytes(32), 'hex');
   insert into public.hatua_sessions (token_hash, learner_id, expires_at)
@@ -430,7 +493,12 @@ begin
 end $$;
 
 -- ---------- who may call what ----------
-revoke all on function public.hatua_token_learner(text), public.hatua_teacher_owns_class(uuid), public.hatua_new_pin(), public.hatua_today() from public, anon, authenticated;
+revoke all on function public.hatua_token_learner(text), public.hatua_teacher_owns_class(uuid), public.hatua_new_pin(), public.hatua_today(),
+  public.hatua_new_username(uuid, text) from public, anon, authenticated;
+revoke all on function public.hatua_approve_learner(uuid), public.hatua_set_class_join(uuid, boolean) from public, anon;
+grant execute on function public.hatua_approve_learner(uuid), public.hatua_set_class_join(uuid, boolean) to authenticated;
+revoke all on function public.hatua_join_class(text, text, text) from public;
+grant execute on function public.hatua_join_class(text, text, text) to anon, authenticated;
 revoke all on function public.hatua_teacher_upsert(text, text, text), public.hatua_teacher_home(), public.hatua_create_class(text, int, text),
   public.hatua_delete_class(uuid), public.hatua_add_learner(uuid, text), public.hatua_reset_pin(uuid), public.hatua_delete_learner(uuid),
   public.hatua_class_detail(uuid), public.hatua_attempt_full(uuid), public.hatua_set_marks(uuid, jsonb),

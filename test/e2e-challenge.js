@@ -46,8 +46,8 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   assert(after !== before, 'practice count went up');
 
   console.log('Grade 8 Integrated Science is listed and works');
-  await page.evaluate(() => { sessionStorage.setItem('hatua.grade', '8'); sessionStorage.setItem('hatua.subject', 'sci'); });
-  await go('#/');
+  await page.evaluate(() => { sessionStorage.setItem('hatua.grade', '8'); });
+  await go('#/s/sci');
   assert((await page.textContent('.hero h1')).includes('Grade 8 Integrated Science'), 'Grade 8 Science home');
   const n8 = await page.$$eval('a.card.topic', (a) => a.length);
   assert(n8 === 8, n8 + ' Grade 8 Science topics shown');
