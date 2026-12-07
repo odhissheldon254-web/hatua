@@ -2,7 +2,7 @@
    working checker; the stated answer must pass the answer checker. */
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const root = path.join(__dirname, '..');
-for (const f of ['js/core.js', 'js/gen.js', 'js/topics-g7.js', 'js/topics-g8.js', 'js/topics-sci7.js', 'js/topics-sci8.js', 'js/topics-sst.js', 'js/topics-pts.js', 'js/topics-agr.js', 'js/topics-cre.js', 'js/topics-cas.js', 'js/topics-eng.js', 'js/topics-kis.js', 'js/topics-more-sst.js', 'js/topics-more-pts.js', 'js/topics-more-cre.js', 'js/topics-more-lang.js', 'js/topics-more-sci.js', 'js/challenge.js']) {
+for (const f of ['js/core.js', 'js/gen.js', 'js/topics-g7.js', 'js/topics-g8.js', 'js/topics-sci7.js', 'js/topics-sci8.js', 'js/topics-sst.js', 'js/topics-pts.js', 'js/topics-agr.js', 'js/topics-cre.js', 'js/topics-cas.js', 'js/topics-eng.js', 'js/topics-kis.js', 'js/topics-more-sst.js', 'js/topics-more-pts.js', 'js/topics-more-cre.js', 'js/topics-more-lang.js', 'js/topics-more-sci.js', 'js/topics-hard-sst.js', 'js/topics-hard-pts.js', 'js/topics-hard-cre.js', 'js/topics-hard-lang.js', 'js/topics-hard-sci.js', 'js/challenge.js']) {
   if (fs.existsSync(path.join(root, f))) vm.runInThisContext(fs.readFileSync(path.join(root, f), 'utf8'), { filename: f });
 }
 const H = globalThis.H;

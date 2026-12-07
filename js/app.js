@@ -3,8 +3,8 @@
   'use strict';
   const H = window.H;
   const app = document.getElementById('app');
-  const APPV = 10;
-  const QPER = 8; // questions per topic assessment
+  const APPV = 11;
+  const QPER = 15; // questions per topic assessment (v10: was 8; about a third are hard ones where the topic has them)
 
   /* ---------------- helpers ---------------- */
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -436,6 +436,8 @@
   }
 
   /* ---------------- pick up where you left off ---------------- */
+  /** a YouTube search for this topic (opens outside Hatua; no learner details are sent) */
+  const ytLink = (t) => 'https://www.youtube.com/results?search_query=' + encodeURIComponent(`Grade ${t.grade} ${H.subjectOf(t.subject).name} ${t.title} CBC Kenya`);
   const TAB_NAME = { learn: 'Lesson', practice: 'Practice', challenge: 'Challenge', assess: 'Assessment' };
   function continueCard(p) {
     let x = p && lsGet(LAST_KEY + p.id);
@@ -636,9 +638,14 @@
     const pane = $('#pane');
     if (tab === 'learn') {
       pane.innerHTML = `<div class="card cliphost"><button class="clipstart" type="button"><span class="cplay" aria-hidden="true">▶</span><span><b>Watch: ${esc(t.title)} in about a minute</b><small>A short animated explainer with a worked example</small></span></button></div>
+        <div class="card exhost"><div class="row"><button class="btn" id="another" type="button">▶ Another worked example</button><a class="btn" href="${esc(ytLink(t))}" target="_blank" rel="noopener noreferrer">Watch on YouTube ↗</a></div><p class="muted small">Each “Another worked example” is a new question, read aloud — no data needed. YouTube opens a search for this topic and uses internet data; videos there are not checked by Hatua.</p><div class="exclip"></div></div>
         <article class="card lesson">${t.lesson}</article>
         <div class="card"><p><b>Finished the lesson?</b> Take the assessment on ${esc(t.title)} now, while it is fresh. It counts towards today’s work.</p><div class="row"><a class="btn primary" href="#/t/${id}/assess">Take the assessment →</a><a class="btn" href="#/t/${id}/practice">Practise first</a></div></div>`;
       $('.clipstart', pane).addEventListener('click', () => H.clip.mount($('.cliphost', pane), H.clip.topicScenes(t, makeQ), { pretty, autoplay: true }));
+      $('#another', pane).addEventListener('click', () => {
+        const gi = Math.floor(Math.random() * t.gens.length), q = makeQ(t.id, gi, seed32());
+        if (q) H.clip.mount($('.exclip', pane), [H.clip.exampleScene(q, 'Another worked example')], { pretty, autoplay: true });
+      });
     } else if (tab === 'practice') practice(t, pane);
     else if (tab === 'challenge' && H.hardIndexes(t).length) practice(t, pane, true);
     else assessIntro(t, pane);

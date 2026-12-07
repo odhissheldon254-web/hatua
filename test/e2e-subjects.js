@@ -65,16 +65,16 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
     assert((await page.getAttribute('a.btn:has-text("Take the assessment")', 'href')) === '#/t/' + tid + '/assess', '“Take the assessment” links to this topic’s assessment');
     await go('#/t/' + tid + '/assess'); await page.waitForSelector('#go'); await page.click('#go');
     const seen = [];
-    for (let q = 0; q < 8; q++) {
+    for (let q = 0; q < 15; q++) {
       await page.waitForSelector('.qcard textarea.work');
       seen.push((await page.textContent('.qcard .qtext')) || '');
       await page.fill('.qcard textarea.work', 'I chose this because of what the lesson says.\n= 1');
       if (await page.$('.qcard input[type=radio]')) await page.check('.qcard input[type=radio] >> nth=0');
       else for (const inp of await page.$$('.qcard input.ans')) await inp.fill('1');
-      if (q < 7) await page.click('#next'); else await page.click('#submit');
+      if (q < 14) await page.click('#next'); else await page.click('#submit');
     }
     await page.waitForSelector('.scorecard');
-    assert(new Set(seen).size === 8, 'eight different questions in the assessment');
+    assert(new Set(seen).size === 15, 'fifteen different questions in the assessment');
     await go('#/plan'); await page.waitForTimeout(300);
     const done = await page.$(`a.btn[href="#/t/${tid}/assess"]`);
     assert(done && (await done.textContent()).includes('✓'), 'the slot shows the assessment done ✓');

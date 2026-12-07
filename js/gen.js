@@ -144,18 +144,32 @@
     if (!t) throw new Error('addBankRows: no topic ' + id);
     for (let i = 0; i < rows.length; i += 4) { const part = rows.slice(i, i + 4); t.gens.push((r) => fact(r, part)); }
   };
+  /** Hard (challenge) fact rows: reasoning and application questions. Marked .hard, so the topic gets a
+      Challenge tab and about a third of each assessment comes from them. Added at the END like addBankRows. */
+  H.addHardRows = (id, rows) => {
+    const t = H.TOPICS.find((x) => x.id === id);
+    if (!t) throw new Error('addHardRows: no topic ' + id);
+    for (let i = 0; i < rows.length; i += 3) { const part = rows.slice(i, i + 3); const g = (r) => fact(r, part); g.hard = true; t.gens.push(g); }
+  };
   /** Pick n questions for a topic assessment: every generator is used in turn (so the whole topic is covered),
-      and no question text appears twice. If a generator has no new question left, another generator of the
-      topic is tried. A repeat is kept only when the whole topic has fewer than n different questions.
+      and no question text appears twice. About a third of the questions come from the topic's hard
+      (challenge) generators when it has any (v10: assessments are 15 questions, with tough ones in them).
+      If a generator has no new question left, another generator of the same kind is tried, then any.
+      A repeat is kept only when the whole topic has fewer than n different questions.
       Returns [{ genIndex, seed }]. */
   H.pickAssessment = (t, newSeed, n) => {
-    const gens = [...t.gens.keys()], R = H.rng(newSeed()), order = [];
-    while (order.length < n) order.push(...R.shuffle(gens));
+    const all = [...t.gens.keys()], R = H.rng(newSeed());
+    const hard = all.filter((i) => t.gens[i].hard), easy = all.filter((i) => !t.gens[i].hard);
+    const nHard = hard.length && easy.length ? Math.round(n / 3) : (hard.length ? n : 0);
+    const fill = (pool, k) => { const o = []; while (o.length < k) o.push(...R.shuffle(pool)); return o.slice(0, k); };
+    const order = R.shuffle(fill(hard, nHard).concat(fill(easy, n - nHard)));
     const used = new Set(), out = [];
     const textOf = (gi, seed) => { const q = t.gens[gi](H.rng(seed)); return q && q.q; };
-    for (const first of order.slice(0, n)) {
+    for (const first of order) {
+      const same = (t.gens[first].hard ? hard : easy).filter((g) => g !== first);
+      const other = (t.gens[first].hard ? easy : hard);
       let got = null, fallback = null;
-      for (const gi of [first].concat(R.shuffle(gens.filter((g) => g !== first)))) {
+      for (const gi of [first].concat(R.shuffle(same), R.shuffle(other))) {
         for (let k = 0; k < 60 && !got; k++) {
           const seed = newSeed(), q = textOf(gi, seed);
           if (!fallback) fallback = { genIndex: gi, seed };

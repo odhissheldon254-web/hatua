@@ -41,13 +41,13 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   // full topic assessment with a calculation topic
   await go('#/t/g7s-apparatus/assess'); await page.click('#go');
   const seen = [];
-  for (let q = 0; q < 8; q++) {
+  for (let q = 0; q < 15; q++) {
     await page.waitForSelector('.qcard textarea.work');
     seen.push((await page.textContent('.qcard .qtext, .qcard .q')) || '');
     await page.fill('.qcard textarea.work', 'Density = mass ÷ volume\n= 60 ÷ 20\n= 3');
     if (await page.$('.qcard input[type=radio]')) await page.check('.qcard input[type=radio] >> nth=0');
     else for (const inp of await page.$$('.qcard input.ans')) await inp.fill('3');
-    if (q < 7) await page.click('#next'); else await page.click('#submit');
+    if (q < 14) await page.click('#next'); else await page.click('#submit');
   }
   await page.waitForSelector('.scorecard');
   assert((await page.textContent('main')).includes('First attempt'), 'Science assessment submits and gives a first mark');

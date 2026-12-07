@@ -76,12 +76,12 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   async function doAttempt() {
     await go('#/t/' + tid + '/assess');
     await page.click('#go');
-    for (let q = 0; q < 8; q++) {
+    for (let q = 0; q < 15; q++) {
       await page.waitForSelector('.qcard textarea.work');
       await page.fill('.qcard textarea.work', '12 + 30 = 42');
       if (await page.$('.qcard input[type=radio]')) await page.check('.qcard input[type=radio] >> nth=0');
       else for (const inp of await page.$$('.qcard input.ans')) await inp.fill('42');
-      if (q < 7) await page.click('#next'); else await page.click('#submit');
+      if (q < 14) await page.click('#next'); else await page.click('#submit');
     }
     await page.waitForSelector('.scorecard');
     await page.waitForTimeout(300);

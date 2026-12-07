@@ -18,8 +18,12 @@ const assert = (c, m) => { if (!c) throw new Error('FAILED: ' + m); console.log(
   console.log('Every maths topic has a Challenge tab; a science fact topic without one does not');
   const ids = await page.evaluate(() => H.TOPICS.filter((t) => H.hardIndexes(t).length).map((t) => t.id));
   assert(ids.length >= 30, ids.length + ' topics have challenge questions');
-  await go('#/t/g7s-intro');
-  assert(!(await page.$('a[href="#/t/g7s-intro/challenge"]')), 'no Challenge tab where there are no challenge questions');
+  // v10: every topic has challenge (hard) questions, so every topic shows a Challenge tab
+  assert(await page.evaluate(() => H.TOPICS.every((t) => H.hardIndexes(t).length > 0)), 'every topic has challenge questions');
+  await go('#/t/g7sst-maps');
+  assert(await page.$('a[href="#/t/g7sst-maps/challenge"]'), 'Social Studies topic has a Challenge tab');
+  await go('#/t/g7sst-maps/challenge'); await page.waitForSelector('.qcard');
+  assert(await page.isVisible('.pill.hard'), 'Social Studies challenge question is marked hard');
 
   console.log('Challenge practice only serves hard questions');
   await go('#/t/g8-ratio/challenge');
